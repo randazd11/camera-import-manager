@@ -1,0 +1,103 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.IO;
+using PortableDeviceApiLib;
+using Key=PortableDeviceApiLib._tagpropertykey;
+
+[ComImport, Guid("a1567595-4c2f-4574-a6fa-ecef917b9a40"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface DeviceList {
+ void GetDevices(IntPtr ptr, ref uint n);
+ void Refresh();
+ void Friendly([MarshalAs(UnmanagedType.LPWStr)]string id,[Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder name,ref uint len);
+}
+class Entry {
+ public string Id,Name,Path,Slot;
+ public long Size;
+ public string Identity {get{return Path+"|"+Size+"|"+Id;}}
+}
+class Camera:IDisposable {
+ IPortableDeviceKeyCollection fields;
+ IPortableDevice device;
+ IPortableDeviceContent content;
+ IPortableDeviceProperties props;
+ IPortableDeviceResources data;
+ static Key K(uint n,string guid="ef6b490d-5cd8-437a-affc-da8b60ee4a3c"){return new Key{fmtid=new Guid(guid),pid=n};}
+ static void Free(object o){if(o!=null)Marshal.ReleaseComObject(o);}
+ public static string Find(){
+ var manager=(DeviceList)(object)new PortableDeviceManagerClass();
+ IntPtr arr=IntPtr.Zero;
+ try{
+ uint n=0;manager.GetDevices(IntPtr.Zero,ref n);if(n==0)return null;
+ arr=Marshal.AllocHGlobal(checked((int)n*IntPtr.Size));
+ manager.GetDevices(arr,ref n);var ids=new List<string>();
+ for(int i=0;i<n;i++){var p=Marshal.ReadIntPtr(arr,i*IntPtr.Size);if(p!=IntPtr.Zero){ids.Add(Marshal.PtrToStringUni(p));Marshal.FreeCoTaskMem(p);}}
+ string found=null;
+ foreach(string id in ids){
+ var name=new StringBuilder(512);uint len=512;manager.Friendly(id,name,ref len);
+ if(name.ToString().Trim().Equals("X-T6",StringComparison.OrdinalIgnoreCase)||name.ToString().Trim().Equals("FUJIFILM X-T6",StringComparison.OrdinalIgnoreCase)){
+ if(found!=null)throw new IOException("Connect only one X-T6.");found=id;}}
+ return found;
+ }finally{if(arr!=IntPtr.Zero)Marshal.FreeHGlobal(arr);Free(manager);}
+ }
+ public Camera(string id){
+ device=new PortableDeviceFTMClass();
+ var v=(IPortableDeviceValues)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("0c15d503-d017-47ce-9016-7b3f978721cc")));
+ try{var k=K(9,"204d9f0c-2292-4080-9f42-40664e70f859");v.SetUnsignedIntegerValue(ref k,0x80000000);
+ device.Open(id,v);device.Content(out content);content.Properties(out props);content.Transfer(out data);
+ fields=(IPortableDeviceKeyCollection)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("de2d022d-2480-43be-97f0-d1fa2cf98f4f")));foreach(uint p in new uint[]{4,7,11,12}){var key=K(p);fields.Add(ref key);}}
+ catch{Dispose();throw;}finally{Free(v);}
+ }
+ public bool FormatAdvertised(){
+ IPortableDeviceCapabilities caps;device.Capabilities(out caps);IPortableDeviceKeyCollection keys=null;
+ try{caps.GetSupportedCommands(out keys);uint n=0;keys.GetCount(ref n);
+ for(uint i=0;i<n;i++){Key k=new Key();keys.GetAt(i,ref k);if(k.Equals(K(2,"d8f907a6-34cc-45fa-97fb-d007fa47ec94")))return true;}return false;
+ }finally{Free(keys);Free(caps);}
+ }
+ static string Text(IPortableDeviceValues v,uint id){var k=K(id);string s;try{v.GetStringValue(ref k,out s);return s;}catch(COMException){return null;}}
+ public IEnumerable<Entry> Scan(string parent="DEVICE",string prefix="",string slot="",int depth=0){
+ if(depth>24)throw new IOException("Unexpected camera folder depth.");
+ IEnumPortableDeviceObjectIDs it;content.EnumObjects(0,parent,null,out it);
+ try{
+ while(true){
+ uint got=0;string id;it.Next(1,out id,ref got);if(got==0)break;
+ IPortableDeviceValues v;props.GetValues(id,fields,out v);string name;bool folder;long size=-1;
+ try{
+ var key=K(7);Guid type;try{v.GetGuidValue(ref key,out type);}catch(COMException){type=Guid.Empty;}
+ folder=type==new Guid("99ed0160-17ff-4c44-9d98-1d7a6f941921")||type==new Guid("27e2e392-a111-48e0-ab0c-e17705a05f85");
+ name=Text(v,12)??Text(v,4);if(string.IsNullOrWhiteSpace(name))name="unknown-"+id;
+ if(!folder){key=K(11);ulong bytes;try{v.GetUnsignedLargeIntegerValue(ref key,out bytes);size=checked((long)bytes);}catch(COMException){}}
+ }finally{Free(v);}
+ string path=prefix+"/"+name;
+ if(folder){
+ string s=name.ToUpperInvariant().Replace(" ","");
+ if(s=="SLOT1"||s=="SLOT2")s="Slot "+s[4];else s=slot;
+ if(Trace!=null)Trace(path);
+ foreach(var item in Scan(id,path,s,depth+1))yield return item;
+ }else yield return new Entry{Path=path,Name=name,Slot=slot,Size=size,Id=id};
+ }
+ }finally{Free(it);}
+ }
+ public Action<string> Trace;
+ public Action Stalled;
+ public void Read(Entry item,Action<byte[],int> write){
+ long last=DateTime.UtcNow.Ticks;
+ using(var timer=new System.Threading.Timer(_=>{
+ if(DateTime.UtcNow.Ticks-System.Threading.Interlocked.Read(ref last)<TimeSpan.TicksPerSecond*60)return;
+ if(Stalled!=null)Stalled();
+ try{device.Cancel();}catch(COMException){}catch(InvalidComObjectException){}
+ },null,60000,30000)){
+ ReadStream(item,(buffer,n)=>{System.Threading.Interlocked.Exchange(ref last,DateTime.UtcNow.Ticks);write(buffer,n);});
+ }}
+ void ReadStream(Entry item,Action<byte[],int> write){
+ var k=K(0,"e81e79be-34f0-41bf-b53f-f1a06ae87842");uint optimal=0;PortableDeviceApiLib.IStream stream;
+ data.GetStream(item.Id,ref k,0,ref optimal,out stream);
+ var ptr=Marshal.AllocHGlobal(4);
+ try{var reader=(System.Runtime.InteropServices.ComTypes.IStream)stream;
+ byte[] buffer=new byte[Math.Min(4194304,Math.Max(65536,(int)optimal))];
+ while(true){Marshal.WriteInt32(ptr,0);reader.Read(buffer,buffer.Length,ptr);int count=Marshal.ReadInt32(ptr);if(count==0)break;write(buffer,count);}
+ }finally{Marshal.FreeHGlobal(ptr);Free(stream);}
+ }
+ public void Dispose(){Free(fields);Free(data);Free(props);Free(content);if(device!=null){try{device.Close();}catch(COMException){} Free(device);}}
+}

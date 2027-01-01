@@ -1,0 +1,16 @@
+$ErrorActionPreference='Stop'
+Push-Location $PSScriptRoot
+try {
+ $compiler=Join-Path $env:windir 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+ function Compile-Importer {
+  & $compiler /nologo /optimize+ @args
+  if ($LASTEXITCODE -ne 0){throw 'Build failed'}
+ }
+ Compile-Importer InteropBuild.cs
+ .\InteropBuild.exe
+ if ($LASTEXITCODE -ne 0){throw 'Windows interop generation failed'}
+ $common=@('/r:PortableDeviceApiLib.dll','Camera.cs','Stamp.cs','Import.cs')
+ Compile-Importer /target:winexe /out:XT6Import.exe @common Dashboard.cs
+ Compile-Importer /out:Inspect.exe @common Probe.cs
+ Compile-Importer /out:Validate.exe @common Validate.cs
+} finally {Pop-Location}

@@ -1,0 +1,17 @@
+*.exe
+*.dll
+*.pdb
+*.partial
+*.zip
+*.tsv
+current.txt
+pending.txt
+*.jpg
+*.jpeg
+*.raf
+*.mov
+*.mp4
+.vs/
+bin/
+obj/
+.env*
