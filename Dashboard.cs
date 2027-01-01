@@ -248,7 +248,7 @@ class Dashboard:Form {
     long now=DateTime.UtcNow.Ticks;
     if(now-lastUpdate<2000000&&bytes!=all&&verifiedCount<total)return;
     lastUpdate=now;
-    string text="Storage   "+sent+" uploaded or matched    ·    "+verifiedCount+" verified    ·    "+total+" unique found    ·    "+(bytes/1e9).ToString("0.00")+" GB checked";
+    string text="SHA-256   /   "+job.VerificationMode+"    ·    "+sent+" uploaded or matched    ·    "+verifiedCount+" / "+total+" unique verified    ·    "+(bytes/1e9).ToString("0.00")+" GB checked";
     UI(()=>{summary.Text=text;if(Interlocked.CompareExchange(ref ready,0,0)==1&&all>0){bar.Style=ProgressBarStyle.Continuous;bar.Value=(int)Math.Min(99,100*bytes/all);}});
    };
    job.CameraReady=()=>{

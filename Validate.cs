@@ -47,7 +47,30 @@ class Validate {
  var g=job();var scan=g.Inventory;int pass=0;g.Inventory=()=>{var entries=scan();if(++pass>1)entries.RemoveAt(0);return entries;};g.Run();Assert(!g.Stable,"changed inventory");
  Assert(f.FormatPlan==null&&g.FormatPlan==null&&d.FormatPlan==null,"failed validation never enables formatting");
  TestFormatting(tmp);
+ TestNas(tmp);
  Directory.Delete(tmp,true);
+ }
+ static void TestNas(string tmp){
+  var data=Image(9);
+  var files=new[]{"Slot 1","Slot 2"}.Select(s=>new Entry{Slot=s,Path=s+"/D.JPG",Id=s,Name="D.JPG",Size=data.Length}).ToList();
+  foreach(bool staged in new[]{true,false}){
+   string root=Path.Combine(tmp,"nas"+staged);
+   Func<Func<FileInfo,string>,Import> run=remote=>{
+    var config=Profile.Default(root);config.LocalStaging=staged;
+    var job=new Import{Device="demo",Config=config,State=root+"-state",RemoteDigest=remote,
+      Inventory=()=>files,Read=(e,w)=>w(data,data.Length),Status=(p,m,i)=>{},Row=(e,s,p)=>{}};
+    job.Run();return job;
+   };
+   int calls=0;
+   var good=run(info=>{calls++;return Import.Digest(info.FullName);});
+   Assert(good.Complete&&good.Verified==2&&good.FormatPlan!=null&&calls==1&&good.VerificationMode=="NAS",
+    "one NAS read for both cards, staging="+staged);
+   var fallback=run(info=>null);
+   Assert(fallback.Complete&&fallback.Verified==2&&fallback.VerificationMode=="Windows","Windows readback on unavailable NAS service, staging="+staged);
+   var bad=run(info=>new string('0',64));
+   Assert(!bad.Complete&&bad.Errors==2&&bad.FormatPlan==null&&(!staged||File.Exists(bad.ReadyFile)),
+    "NAS mismatch blocks both entries and formatting, staging="+staged);
+  }
  }
  static void TestFormatting(string tmp){
   // Fake camera and command only. This test never opens a USB device.

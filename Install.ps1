@@ -1,7 +1,7 @@
 $ErrorActionPreference='Stop'
-$folder=Join-Path $env:LOCALAPPDATA 'Programs\CameraImportManager\1.4.0'
+$folder=Join-Path $env:LOCALAPPDATA 'Programs\CameraImportManager\1.5.0'
 [IO.Directory]::CreateDirectory($folder) | Out-Null
-foreach($file in @('CameraImportManager.exe','PortableDeviceApiLib.dll')){
+foreach($file in @('CameraImportManager.exe','PortableDeviceApiLib.dll','CheckNas.exe')){
  $source=Join-Path $PSScriptRoot $file
  $dest=Join-Path $folder $file
  if(!(Test-Path -LiteralPath $dest) -or (Get-FileHash $source).Hash -ne (Get-FileHash $dest).Hash){

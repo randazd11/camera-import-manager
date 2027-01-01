@@ -47,6 +47,12 @@ The screenshots use example folders on drive D. To change your choices later, op
 | **On** (default) | Saves a temporary copy on the PC while uploads run in parallel. Allow space for the shoot plus 512 MiB. | Wait for the app to confirm the local copies are verified. You can then switch off and unplug the camera while uploads finish. |
 | **Off** | Writes directly to the selected folders. No local media cache is needed. | Keep the camera connected and the destination online until verification finishes. |
 
+### Optional TrueNAS verification
+
+By default, Windows reads each saved file back to compute its SHA-256 checksum. For network folders, the [optional NAS verifier](nas/README.md) can do this on the server and return just the checksum and file metadata. It works with either staging mode. No server setup is needed for ordinary Windows verification.
+
+The dashboard shows where verification ran. **Windows fallback** means Windows is reading the destination itself because the optional service is unavailable. A checksum mismatch fails verification and keeps formatting locked.
+
 ### 2. Connect and import
 
 On the X-T6, choose **Network/USB Settings → Connection Mode → USB Card Reader**. Switch the camera off, connect it with a USB data cable and switch it on. The dashboard opens and starts importing automatically.

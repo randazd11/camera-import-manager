@@ -11,6 +11,28 @@ class Import {
  public string Root=Share;
  public Profile Config;
  public Action<Profile> UsingProfile=p=>{};
+ NasVerifier nas;
+ internal Func<FileInfo,string> RemoteDigest;
+ bool configError;
+ int remoteChecks,windowsChecks;
+ public string VerificationMode {
+  get{
+   if(configError||(nas!=null&&nas.Offline))return "Windows fallback";
+   if(remoteChecks>0)return windowsChecks>0?"NAS + Windows":"NAS";
+   return windowsChecks>0||nas==null?"Windows":"Checking";
+  }
+ }
+ string DestinationDigest(FileInfo file,bool final){
+  Check();
+  string hash=RemoteDigest==null?null:RemoteDigest(file);
+  Check();
+  if(hash!=null){
+   if(final){remoteChecks++;Count(0,0,0,file.Length,0);}
+   return hash;
+  }
+  if(final)windowsChecks++;
+  return Digest(file.FullName,n=>{Check();if(final)Count(0,0,0,n,0);});
+ }
  public string State=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"XT6Import");
  public Action<string,string,int> Status;
  public Action<Entry,string,string> Row;
@@ -42,7 +64,7 @@ class Import {
  Directory.CreateDirectory(d);
  foreach(string path in Directory.EnumerateFiles(d)){
  Check();var f=new FileInfo(path);if(f.Length==0||f.Extension.Equals(".partial",StringComparison.OrdinalIgnoreCase))continue;
- string hash,key=Key(f);if(!old.TryGetValue(key,out hash))hash=Digest(path);
+ string hash,key=Key(f);if(!old.TryGetValue(key,out hash))hash=DestinationDigest(f,false);
  hashes[d+"|"+hash]=path;cache[key]=hash;
  }}
  }
@@ -188,7 +210,7 @@ class Import {
  }
  void Verify(Copy c){
   var info=new FileInfo(c.Path);
-  string actual=Digest(c.Path,n=>{Check();Count(0,0,0,n,0);});
+  string actual=DestinationDigest(info,true);
   c.VerifiedTime=info.LastWriteTimeUtc;
   lock(c){
    c.Verified=info.Length==c.Item.Size&&actual==c.Hash;
@@ -232,6 +254,10 @@ class Import {
  }
  public void Run(){
   Directory.CreateDirectory(State);
+  if(RemoteDigest==null&&File.Exists(Path.Combine(State,"nas.txt"))){
+   try{nas=NasVerifier.Load(State);RemoteDigest=nas.TryDigest;}
+   catch(Exception){configError=true;}
+  }
   var local=new Dictionary<string,string>();
   bool resume=File.Exists(ReadyFile);
   var list=resume?Resume(local):Inventory();
@@ -379,7 +405,7 @@ class Import {
    if(staged)foreach(var c in jobs.Values)File.Delete(c.Local);
   }
   Status(Complete?"USB files verified":"Verification incomplete",
-   Verified+" / "+list.Count+" USB entries   ·   "+unique+" unique   ·   "+Duplicates+" duplicates   ·   "+Reviews+" review   ·   "+Errors+" errors",Complete?100:-1);
+   Verified+" / "+list.Count+" USB entries   ·   "+unique+" unique   ·   "+Duplicates+" duplicates   ·   "+Reviews+" review   ·   "+Errors+" errors   ·   SHA-256: "+VerificationMode,Complete?100:-1);
  }
 
 }

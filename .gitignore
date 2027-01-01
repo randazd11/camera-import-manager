@@ -35,3 +35,9 @@ XT6Import/
 *.avi
 xt6-check-*/
 *.media
+nas.txt
+*.dpapi
+*.key
+*.crt
+token.sha256
+__pycache__/
