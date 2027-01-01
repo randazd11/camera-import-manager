@@ -76,7 +76,7 @@ On subsequent connections, the app matches the device, slot, source path, file s
 
 **Verified** means the destination matched bytes read from the camera for this import. **Rechecked** means the app hashed the saved file again and matched it to the previous checksum without rereading the card file. A replacement on the card with identical metadata could go undetected. A checksum discrepancy blocks completion.
 
-**Before formatting**, leave the camera connected and choose **Full rescan**. This bypasses the catalogue without changing your preferred mode. When incremental imports are enabled, the format button stays locked until an explicit full rescan passes, even on the first import.
+**Before formatting**, keep the camera connected through final verification. If the app read every entry from both cards during this import and all checks passed, you can format without another scan, even with incremental imports enabled. Each copy of a duplicate must have been read. If the app reused any catalogue entries or SSD checkpoints, select **Full rescan** to read every camera file without changing your preferred mode.
 
 ### 2. Connect and import
 

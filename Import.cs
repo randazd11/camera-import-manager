@@ -41,6 +41,7 @@ class Import {
  public bool FullScan;
  public bool RestartReads;
  public int Reused {get{return previous.Count;}}
+ public int FreshReads {get;private set;}
  readonly Dictionary<string,Copy> previous=new Dictionary<string,Copy>();
  string CatalogFile {get{return Path.Combine(State,"catalog-"+Token(Device)+".tsv");}}
  string CatalogKey(Entry item){
@@ -195,6 +196,8 @@ class Import {
    if(count!=e.Size)throw new IOException("Incomplete read of "+e.Name);
    sha.TransformFinalBlock(new byte[0],0,0);hash=Hex(sha.Hash);
   }
+  // Count each complete USB read, including duplicates, before deduplication.
+  FreshReads++;
   return hash;
  }
  string StageFile(Entry e,string file){
@@ -283,6 +286,7 @@ class Import {
   }
  }
  public void Run(){
+  FormatPlan=null;FreshReads=0;
   Directory.CreateDirectory(State);
   var local=new Dictionary<string,string>();
   bool resume=File.Exists(ReadyFile);
@@ -449,7 +453,7 @@ class Import {
   Complete=Stable&&Errors==0&&Verified==list.Count&&checkedBytes==uniqueBytes&&checkedCount==unique;
   if(Complete){
    if(!resume)SaveCatalog(records);
-   if(!resume && (!Config.Incremental||FullScan) && Reused==0 && Reviews==0 && Device!="" && Config.Key=="XT6")
+   if(!resume && FreshReads==list.Count && Reused==0 && Reviews==0 && Device!="" && Config.Key=="XT6")
     FormatPlan=CardFormat.Create(Device,list,jobs.Values.Select(c=>new CardFormat.Saved(c.Path,c.Item.Size,c.VerifiedTime)));
    File.Delete(ReadyFile);File.Delete(journal);File.Delete(frozen);
    if(staged)foreach(var c in jobs.Values)if(c.Local!=null)File.Delete(c.Local);

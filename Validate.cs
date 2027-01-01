@@ -47,6 +47,7 @@ class Validate {
  var g=job();var scan=g.Inventory;int pass=0;g.Inventory=()=>{var entries=scan();if(++pass>1)entries.RemoveAt(0);return entries;};g.Run();Assert(!g.Stable,"changed inventory");
  Assert(f.FormatPlan==null&&g.FormatPlan==null&&d.FormatPlan==null,"failed validation never enables formatting");
  TestFormatting(tmp);
+ TestFreshDuplicates(tmp);
  TestCameraDates();
  TestIncremental(tmp,true);
  TestIncremental(tmp,false);
@@ -83,7 +84,7 @@ class Validate {
     Read=(e,w)=>{reads++;w(Image(int.Parse(e.Id)/2),data.Length);},Status=(p,m,i)=>{},Row=(e,s,p)=>{}};
   };
   var a=setup();a.Run();
-  Assert(a.Complete&&reads==539&&a.Reused==0&&a.FormatPlan==null,"first incremental import reads 539 entries and locks formatting, staging="+staged);
+  Assert(a.Complete&&reads==539&&a.FreshReads==539&&a.Reused==0&&a.FormatPlan!=null,"fresh incremental import allows formatting without rescan, staging="+staged);
   for(int i=539;i<587;i++)add(i);
   var b=setup();b.Run();
   Assert(b.Complete&&reads==48&&b.Reused==539&&b.Verified==587&&b.FormatPlan==null&&
@@ -116,6 +117,34 @@ class Validate {
   }
   var other=setup();other.Device="another camera";other.Run();
   Assert(other.Complete&&reads==photos.Count,"catalogues isolated by device");
+ }
+ static void TestFreshDuplicates(string tmp){
+  var root=Path.Combine(tmp,"dual");
+  var profile=Profile.Default(root);profile.Incremental=true;
+  var entries=new List<Entry>();
+  foreach(var slot in new[]{"Slot 1","Slot 2"})for(int n=0;n<54;n++){
+   var name=n+".JPG";
+   entries.Add(new Entry{Slot=slot,Name=name,Path=slot+"/"+name,Id=slot+name,Revision="capture",Size=Image(n).Length});
+  }
+  Func<Import> setup=()=>new Import{Device="demo",State=root+"-state",Config=profile,
+   Inventory=()=>entries.ToList(),Read=(e,w)=>w(Image(int.Parse(Path.GetFileNameWithoutExtension(e.Name))),(int)e.Size),
+   Status=(p,m,i)=>{},Row=(e,s,p)=>{}};
+  var fresh=setup();fresh.Run();
+  Assert(fresh.Complete&&fresh.FreshReads==108&&fresh.Duplicates==54&&fresh.FormatPlan!=null&&
+   fresh.FormatPlan.First==54&&fresh.FormatPlan.Second==54,"108 fresh entries across both slots allow formatting with 54 unique files");
+  var repeat=setup();repeat.Run();
+  Assert(repeat.Complete&&repeat.FreshReads==0&&repeat.Reused==108&&repeat.FormatPlan==null,"rechecking the same 108 entries cannot unlock formatting");
+  var interrupted=setup();interrupted.FullScan=true;
+  var read=interrupted.Read;
+  interrupted.Read=(e,w)=>{if(interrupted.FreshReads==1)throw new IOException("Disconnect");read(e,w);};
+  try{interrupted.Run();}catch(IOException){}
+  var resumed=setup();resumed.FullScan=true;resumed.Run();
+  Assert(resumed.Complete&&resumed.FreshReads==107&&resumed.Reused==0&&resumed.FormatPlan==null,
+   "one SSD checkpoint blocks formatting even on a resumed full scan");
+  foreach(var e in entries)e.Revision="changed";
+  var existing=setup();existing.Run();
+  Assert(existing.Complete&&existing.FreshReads==108&&existing.Existing==54&&existing.FormatPlan!=null,
+   "fresh reads that match existing destination files still qualify");
  }
  static void TestFormatting(string tmp){
   // Fake camera and command only. This test never opens a USB device.

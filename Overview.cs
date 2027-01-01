@@ -136,7 +136,7 @@ partial class Dashboard {
   empty.Dock=DockStyle.Fill;empty.TextAlign=ContentAlignment.MiddleCenter;
   empty.Text="Files will appear here when a camera is connected.";
   listPanel.Controls.Add(empty);empty.BringToFront();
-  warning.Text="Formatting locked until a full import is verified.";warning.AutoEllipsis=true;
+  warning.Text="Formatting locked until both cards are read and verified.";warning.AutoEllipsis=true;
   warning.Font=new Font("Segoe UI Semibold",9.5f);warning.TextAlign=ContentAlignment.MiddleLeft;
   warning.TextChanged+=(s,e)=>UpdateWarning();
   warning.SetBounds(24,3,Math.Max(1,bottom.Width-48),29);

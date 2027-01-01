@@ -215,9 +215,11 @@ partial class Dashboard:Form {
     elapsed.Stop();finished=job.Complete;problem=!finished;TickView();overview.Invalidate();UpdateWarning();
     if(finished){phase=job.Reused>0?"Incremental import complete":"Import complete";detail=job.Verified+" entries checked   ·   "+unique+" unique files   ·   "+job.Duplicates+" duplicates   ·   Windows SHA-256";}
     eligible=job.FormatPlan;format.Enabled=eligible!=null;
-    warning.Text=job.Complete?"USB files verified. You can disconnect. Check for hidden files before formatting.":"Verification incomplete. Keep the original media intact.";
-    if(job.Complete&&eligible==null)warning.Text="Verified. USB formatting locked. Check both cards and use the camera menu.";
-    if(job.Complete&&job.Config.Incremental&&!job.FullScan)warning.Text=(job.Verified-job.Reused)+" camera entries verified, "+job.Reused+" previous entries rechecked. Full rescan required to format.";
+    if(!job.Complete)warning.Text="Verification incomplete. Keep the original media intact.";
+    else if(eligible!=null)warning.Text="Both slots verified. No rescan needed. Check your backup and hidden files before formatting.";
+    else if(job.Reviews>0)warning.Text="Formatting locked. Check the files routed to review.";
+    else if(job.FreshReads<job.Verified)warning.Text=job.FreshReads+" of "+job.Verified+" entries read from the camera this time. Choose Full rescan to format.";
+    else warning.Text="Verified. USB formatting requires a connected X-T6 with files in both slots.";
     tray.ShowBalloonTip(5000,Text,warning.Text,job.Complete?ToolTipIcon.Info:ToolTipIcon.Warning);
    });
   }finally{if(camera!=null)camera.Dispose();}
