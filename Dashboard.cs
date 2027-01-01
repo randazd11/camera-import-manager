@@ -17,7 +17,7 @@ class Dashboard:Form {
  readonly int[] totals=new int[4],stored=new int[4],verified=new int[4];
  void UpdateCounts(int i){
  titles[i].Text=(i==3?"OTHER":kinds[i])+"    "+verified[i]+" / "+totals[i];
- counts[i].Text=stored[i]+" staged  ·  "+verified[i]+" verified";
+ counts[i].Text=stored[i]+(active.LocalStaging?" staged  ·  ":" copied  ·  ")+verified[i]+" verified";
  meters[i].Value=totals[i]==0?0:verified[i]*100/totals[i];
  }
  void ResetCounts(){
@@ -31,8 +31,8 @@ class Dashboard:Form {
  Label title,footer;
  volatile bool editing,busy;
  void SetProfile(Profile p){
-  active=p;title.Text=p.Name+"   /   Import Manager";
-  footer.Text="JPEG    "+p.Folders[0]+"      ·      RAW    "+p.Folders[1];
+  active=p;title.Text="Camera Import Manager    /    "+p.Name;
+  footer.Text=(p.LocalStaging?"Local staging on":"Direct transfer")+"     ·     JPEG    "+p.Folders[0]+"      ·      RAW    "+p.Folders[1];
  }
  void Configure(){
   editing=true;
@@ -84,7 +84,7 @@ class Dashboard:Form {
  static Button ButtonOf(string s,Action act){
  var b=new Button{Text=s,FlatStyle=FlatStyle.Flat,ForeColor=Color.White,BackColor=Teal,AutoSize=true,Padding=new Padding(10,3,10,3),Cursor=Cursors.Hand};b.FlatAppearance.BorderSize=0;b.Click+=(o,e)=>act();return b;}
  public Dashboard(){
- Text="X-T6 Import Manager";AutoScaleMode=AutoScaleMode.Dpi;Font=new Font("Segoe UI",10);BackColor=Paper;
+ Text="Camera Import Manager";AutoScaleMode=AutoScaleMode.Dpi;Font=new Font("Segoe UI",10);BackColor=Paper;
  StartPosition=FormStartPosition.CenterScreen;Size=new Size(1140,770);MinimumSize=new Size(900,650);
  var pane=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=11,Padding=new Padding(24,14,24,14)};
  pane.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
@@ -92,7 +92,7 @@ class Dashboard:Form {
  Controls.Add(pane);
  var head=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1};
  head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));head.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,175));
- title=Box("X-T6   /   Import Manager",19,true);head.Controls.Add(title);
+ title=Box("Camera Import Manager",19,true);head.Controls.Add(title);
  head.Controls.Add(ButtonOf("Camera settings",Configure));pane.Controls.Add(head);
  var cards=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=Padding.Empty};
  for(int i=0;i<2;i++)cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
@@ -142,8 +142,8 @@ class Dashboard:Form {
  tick=DateTime.UtcNow.Ticks;
  if(p=="Camera finished"||p=="Storage verification"||p=="Opening camera file"||p=="Camera read stalled"||tick-lastWrite>20000000||p=="USB files verified"||p=="Verification incomplete"||p=="Import interrupted"){
  lastWrite=tick;try{Directory.CreateDirectory(statePath);File.WriteAllText(Path.Combine(statePath,"current.txt"),p+" "+value+"% "+msg);}catch(IOException){} }
- bool transfer=p=="Opening camera file"||p=="Reading camera"||p=="Copying to Storage";
- string title=transfer?"Camera to SSD":p=="Verifying Storage"?"2 of 3    Verifying unique bytes on Storage":p=="Reconciling"?"Checking USB inventory":p;
+ bool transfer=p=="Opening camera file"||p=="Reading camera"||p=="Saving destination";
+ string title=transfer?(active.LocalStaging?"Camera to SSD":"Camera to destination"):p=="Verifying Storage"?"2 of 3    Verifying unique bytes on Storage":p=="Reconciling"?"Checking USB inventory":p;
  UI(()=>{phase.Text=title+(value<0?"":"    "+value+"%");detail.Text=transfer?p+"   ·   "+msg:msg;bar.Style=value<0?ProgressBarStyle.Marquee:ProgressBarStyle.Continuous;bar.Value=Math.Min(100,Math.Max(0,value));});
  }
 
@@ -153,7 +153,7 @@ class Dashboard:Form {
  void UpdateRow(Entry e,string status,string path){
  UI(()=>{ListViewItem l;
  int idx=Array.IndexOf(kinds,Stamp.Kind(e.Name));
- if(status=="On SSD")stored[idx]++;
+ if(status=="On SSD"||status=="Transferred")stored[idx]++;
  if(status.StartsWith("Verified"))verified[idx]++;
  if(status=="Mismatch"&&rows.TryGetValue(e.Identity,out l)&&l.SubItems[3].Text.StartsWith("Verified"))verified[idx]--;
  UpdateCounts(idx);
@@ -162,7 +162,7 @@ class Dashboard:Form {
  l.SubItems[3].Text=status;l.SubItems[4].Text=path;
  l.ToolTipText=e.Path+Environment.NewLine+path;
  l.ForeColor=status.StartsWith("Verified")?Teal:status=="Blocked"||status=="Mismatch"?Color.Firebrick:Ink;
- if(status=="Reading")l.EnsureVisible();});
+ if(status=="Reading"||status=="Transferring")l.EnsureVisible();});
  }
  void ShowFiles(List<Entry> files){
   UI(()=>{
@@ -184,7 +184,7 @@ class Dashboard:Form {
  }
  void ProcessCamera(string id,Profile profile){
   var job=new Import{Device=id??"",Config=profile};
-  job.UsingProfile=p=>UI(()=>SetProfile(p));
+  job.UsingProfile=p=>UI(()=>{SetProfile(p);if(!p.LocalStaging)warning.Text="Direct transfer. Keep the camera connected until verification finishes.";});
   bool restored=File.Exists(job.ReadyFile);
   if(!restored)UI(()=>SetProfile(profile));
   Camera camera=null;
@@ -227,7 +227,7 @@ class Dashboard:Form {
    job.Run();
    UI(()=>{
     guide.Enabled=job.Complete;
-    warning.Text=job.Complete?"All USB files matched. Windows cannot confirm hidden files. Check the cards before formatting.":"Verification incomplete. Keep the original media intact.";
+    warning.Text=job.Complete?"USB files verified. You can disconnect. Check for hidden files before formatting.":"Verification incomplete. Keep the original media intact.";
     tray.ShowBalloonTip(5000,Text,job.Verified+" entries verified. "+warning.Text,job.Complete?ToolTipIcon.Info:ToolTipIcon.Warning);
    });
   }finally{if(camera!=null)camera.Dispose();}
@@ -270,7 +270,7 @@ class Dashboard:Form {
  if(Environment.GetCommandLineArgs().Contains("/recover"))Thread.Sleep(5000);
  bool first;
  using(var mutex=new Mutex(true,@"Local\XT6ImportManagerV1",out first)){
- if(!first){if(!Environment.GetCommandLineArgs().Contains("/tray"))MessageBox.Show("X-T6 Import Manager is running. Double-click its system tray icon.");return;}
+ if(!first){if(!Environment.GetCommandLineArgs().Contains("/tray"))MessageBox.Show("Camera Import Manager is running. Double-click its system tray icon.");return;}
  Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);Application.Run(new Dashboard());
  GC.KeepAlive(mutex);}
  }

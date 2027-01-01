@@ -126,11 +126,11 @@ class Import {
   }
   return list;
  }
- string StageFile(Entry e,string file){
+ string ReadToFile(Entry e,string file){
   string hash;long count=0;
-  if(new DriveInfo(Path.GetPathRoot(State)).AvailableFreeSpace<e.Size+536870912L)
+  if(Config.LocalStaging&&new DriveInfo(Path.GetPathRoot(State)).AvailableFreeSpace<e.Size+536870912L)
    throw new IOException("Not enough local disk space. Keep both cards and free space on the PC.");
-  using(var output=new FileStream(file,FileMode.Create,FileAccess.Write,FileShare.None,1048576))
+  using(var output=new FileStream(file,Config.LocalStaging?FileMode.Create:FileMode.CreateNew,FileAccess.Write,FileShare.None,1048576))
   using(var sha=new SHA256CryptoServiceProvider()){
    Read(e,(buffer,n)=>{
     Check();count+=n;
@@ -142,9 +142,13 @@ class Import {
    if(count!=e.Size)throw new IOException("Incomplete read of "+e.Name);
    sha.TransformFinalBlock(new byte[0],0,0);hash=Hex(sha.Hash);
   }
+  return hash;
+ }
+ string StageFile(Entry e,string file){
+  string hash=ReadToFile(e,file);
   var dest=CacheFile(hash);
   if(File.Exists(dest)){
-   if(new FileInfo(dest).Length==count&&Digest(dest)==hash)File.Delete(file);
+   if(new FileInfo(dest).Length==e.Size&&Digest(dest)==hash)File.Delete(file);
    else File.Replace(file,dest,null);
   }else File.Move(file,dest);
   return hash;
@@ -155,7 +159,11 @@ class Import {
   string key=dir+"|"+c.Hash,path;
   bool existing=hashes.TryGetValue(key,out path)&&File.Exists(path)&&new FileInfo(path).Length==item.Size;
   if(!existing){
-   string temp=Path.Combine(dir,".xt6-"+c.Hash+".partial");
+   string temp;
+   if(!Config.LocalStaging&&string.Equals(Path.GetDirectoryName(c.Local),dir,StringComparison.OrdinalIgnoreCase)){
+    temp=c.Local;
+   }else{
+   temp=Path.Combine(dir,".xt6-"+c.Hash+".partial");
    if(File.Exists(temp)&&(new FileInfo(temp).Length!=item.Size||Digest(temp)!=c.Hash))
     temp=Path.Combine(dir,".xt6-"+Guid.NewGuid().ToString("N")+".partial");
    if(!File.Exists(temp)){
@@ -165,6 +173,7 @@ class Import {
      while((n=input.Read(b,0,b.Length))>0){Check();output.Write(b,0,n);}
      output.Flush(true);
     }
+   }
    }
    path=target;
    File.Move(temp,path);
@@ -188,8 +197,40 @@ class Import {
    }else Row(c.Item,"Mismatch",c.Path);
   }
  }
+ void Direct(Entry item,Dictionary<string,Copy> jobs,List<KeyValuePair<Entry,Copy>> records,
+             System.Collections.Concurrent.BlockingCollection<Copy> verify,string pending){
+  string kind=Stamp.Kind(item.Name);
+  int folder=kind=="JPEG"?0:kind=="RAW"?1:kind=="VIDEO"?2:4;
+  string partial=Path.Combine(dirs[folder],".camera-"+Guid.NewGuid().ToString("N")+".partial");
+  File.WriteAllText(pending,Pair(item));
+  Row(item,"Transferring","");
+  Status("Opening camera file",item.Name,(int)(100*Done/Total));
+  try{
+   string hash=ReadToFile(item,partial);
+   Status("Saving destination",item.Name,(int)(100*Done/Total));
+   Copy copy;
+   if(!jobs.TryGetValue(hash,out copy)){
+    copy=new Copy{Item=item,Hash=hash,Local=partial};
+    jobs.Add(hash,copy);Count(1,0,0,0,item.Size);
+    Upload(copy);
+    Row(item,"Transferred",copy.Path);
+    verify.Add(copy);
+   }else{
+    Duplicates++;
+    lock(copy){
+     copy.Matches.Add(item);
+     Row(item,"Transferred",copy.Path);
+     if(copy.Verified)Row(item,"Verified duplicate",copy.Path);
+    }
+   }
+   records.Add(new KeyValuePair<Entry,Copy>(item,copy));
+   File.Delete(pending);
+  }finally{
+   if(File.Exists(partial))File.Delete(partial);
+  }
+ }
  public void Run(){
-  Directory.CreateDirectory(State);Directory.CreateDirectory(Stage);
+  Directory.CreateDirectory(State);
   var local=new Dictionary<string,string>();
   bool resume=File.Exists(ReadyFile);
   var list=resume?Resume(local):Inventory();
@@ -212,6 +253,9 @@ class Import {
    Config.Validate();
    WriteAtomic(frozen,new[]{session+"\t"+Config.Pack()});
   }
+  if(resume)Config.LocalStaging=true;
+  bool staged=Config.LocalStaging;
+  if(staged)Directory.CreateDirectory(Stage);
   dirs=Config.Folders;UsingProfile(Config);
   if(!resume&&Device!=""&&File.Exists(journal)){
    foreach(string line in File.ReadLines(journal)){
@@ -241,11 +285,17 @@ class Import {
    try{foreach(var c in verify.GetConsumingEnumerable()){Check();Verify(c);}}
    catch(Exception ex){verifyError=ex;}
   }){IsBackground=true};
-  uploader.Start();verifier.Start();
+  if(staged)uploader.Start();
+  else{Status("Checking destinations","Direct transfer requires available destination folders",-1);Index();}
+  verifier.Start();
   try{
    foreach(var item in list.OrderBy(x=>Pair(x)==failed?1:0).ThenBy(x=>x.Path,StringComparer.OrdinalIgnoreCase)){
     Check();
     if(item.Size<=0){Errors++;Row(item,"Blocked","Empty or unknown size");continue;}
+    if(!staged){
+     if(!verify.IsAddingCompleted)Direct(item,jobs,records,verify,pending);
+     continue;
+    }
     string key=Token(item.Identity),hash;
     if(local.TryGetValue(key,out hash)&&File.Exists(CacheFile(hash))&&new FileInfo(CacheFile(hash)).Length==item.Size&&Digest(CacheFile(hash))==hash){
      Done+=item.Size;
@@ -279,7 +329,7 @@ class Import {
     Stable=after.Count==list.Count&&expected.SetEquals(after.Select(e=>e.Identity));
     WriteAtomic(Path.Combine(State,"after.tsv"),after.Select(e=>e.Path+"\t"+e.Size));
     if(!Stable||(Config.TwoSlots&&(!list.Any(e=>e.Slot=="Slot 1"||e.Slot=="1")||!list.Any(e=>e.Slot=="Slot 2"||e.Slot=="2"))))Errors++;
-    if(Errors==0){
+    if(staged&&Errors==0){
      Status("Checking SSD","Validating local copies before disconnect",0);
      long checkedLocal=0;
      foreach(var copy in jobs.Values){
@@ -290,13 +340,17 @@ class Import {
      WriteAtomic(ReadyFile,new[]{Token(string.Join("\n",lines))}.Concat(lines));
     }
    }else Stable=true;
-   if(Errors==0){
+   if(!staged){
+    Status("Verifying destinations","Keep the camera connected until verification finishes.",PercentChecked);
+   }else if(Errors==0){
     Status("Camera finished","SSD verified. Closing the camera connection.",100);
     CameraReady();
    }else Status("Inventory incomplete","Keep both cards. Reviewing accessible files.",-1);
   }finally{
    if(!Stable)Status("Waiting for camera","Finishing transfers already queued",-1);
-   upload.CompleteAdding();uploader.Join();verifier.Join();
+   upload.CompleteAdding();
+   if(staged)uploader.Join();else verify.CompleteAdding();
+   verifier.Join();
    upload.Dispose();verify.Dispose();
   }
   if(uploadError!=null||verifyError!=null)throw new IOException("Destination transfer paused. "+(uploadError??verifyError).Message);
@@ -319,7 +373,7 @@ class Import {
   Complete=Stable&&Errors==0&&Verified==list.Count&&checkedBytes==uniqueBytes&&checkedCount==unique;
   if(Complete){
    File.Delete(ReadyFile);File.Delete(journal);File.Delete(frozen);
-   foreach(var c in jobs.Values)File.Delete(c.Local);
+   if(staged)foreach(var c in jobs.Values)File.Delete(c.Local);
   }
   Status(Complete?"USB files verified":"Verification incomplete",
    Verified+" / "+list.Count+" USB entries   ·   "+unique+" unique   ·   "+Duplicates+" duplicates   ·   "+Reviews+" review   ·   "+Errors+" errors",Complete?100:-1);

@@ -13,6 +13,7 @@ public sealed class Profile {
  public static readonly string[] Labels={"JPEG","RAW","Video","Missing metadata","Unknown files"};
  public string Key="XT6", Name="X-T6";
  public bool TwoSlots=true;
+ public bool LocalStaging=true;
  public string[] Folders;
  public string[] Patterns;
  public static Profile Default(string root){

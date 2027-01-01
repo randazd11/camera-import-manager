@@ -10,6 +10,8 @@ class Settings : Form {
  readonly ComboBox picker=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=285};
  readonly TextBox alias=new TextBox{Width=190};
  readonly CheckBox dual=new CheckBox{Text="Require both X-T6 slots",AutoSize=true};
+ readonly CheckBox staging=new CheckBox{Text="Local staging",AutoSize=true};
+ readonly Label modeNote=new Label{AutoSize=true,Margin=new Padding(10,5,0,0)};
  readonly TextBox[] folders=new TextBox[5];
  readonly ComboBox[] patterns=new ComboBox[5];
  readonly Label[] previews=new Label[5];
@@ -25,10 +27,10 @@ class Settings : Form {
  public Settings(string key){
   Text="Camera profiles  /  Destinations and filenames";Font=new Font("Segoe UI",10);
   StartPosition=FormStartPosition.CenterParent;AutoScaleMode=AutoScaleMode.Dpi;
-  ClientSize=new Size(970,600);MinimumSize=new Size(935,620);
-  var page=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(14),ColumnCount=1,RowCount=6};
+  ClientSize=new Size(970,656);MinimumSize=new Size(935,660);
+  var page=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(14),ColumnCount=1,RowCount=7};
   page.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-  foreach(int h in new[]{44,44,0,55,32,46})page.RowStyles.Add(h==0?new RowStyle(SizeType.Percent,100):new RowStyle(SizeType.Absolute,h));
+  foreach(int h in new[]{44,44,40,0,55,32,46})page.RowStyles.Add(h==0?new RowStyle(SizeType.Percent,100):new RowStyle(SizeType.Absolute,h));
   Controls.Add(page);
   var top=new FlowLayoutPanel{Dock=DockStyle.Fill};
   top.Controls.AddRange(new Control[]{LabelOf("Profile"),picker,Cmd("Add connected camera…",AddDevice),remove});
@@ -36,6 +38,10 @@ class Settings : Form {
   var line=new FlowLayoutPanel{Dock=DockStyle.Fill};
   line.Controls.AddRange(new Control[]{LabelOf("Camera name"),alias,dual,Cmd("Choose base folder…",BaseFolder)});
   page.Controls.Add(line);
+  var mode=new FlowLayoutPanel{Dock=DockStyle.Fill};
+  mode.Controls.AddRange(new Control[]{staging,modeNote});
+  staging.CheckedChanged+=(o,e)=>ShowMode();
+  page.Controls.Add(mode);
   var table=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=4,RowCount=11};
   table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,153));table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,55));
   table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,54));table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,45));
@@ -66,9 +72,13 @@ class Settings : Form {
   alias.TextChanged+=(o,e)=>Preview();
   Populate(Math.Max(0,profiles.FindIndex(p=>p.Key==key)));
  }
+ void ShowMode(){
+  modeNote.Text=staging.Checked?"On   ·   Save to the PC first. Unplug when the SSD check finishes.":"Off   ·   Write directly to the destination. Stay connected until verification finishes.";
+ }
  void CaptureFields(){
   if(current<0||loading)return;
   var p=profiles[current];p.Name=alias.Text.Trim();p.TwoSlots=dual.Checked;
+  p.LocalStaging=staging.Checked;
   for(int i=0;i<5;i++){p.Folders[i]=folders[i].Text.Trim();p.Patterns[i]=patterns[i].Text;}
  }
  void Populate(int i){
@@ -76,6 +86,7 @@ class Settings : Form {
  }
  void SelectProfile(int i){
   loading=true;current=i;var p=profiles[i];alias.Text=p.Name;dual.Checked=p.TwoSlots;
+  staging.Checked=p.LocalStaging;ShowMode();
   remove.Enabled=i!=0;
   for(int j=0;j<5;j++){folders[j].Text=p.Folders[j];patterns[j].Text=p.Patterns[j];}
   loading=false;Preview();
