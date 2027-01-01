@@ -72,6 +72,12 @@ Use **Minimise to tray** to keep the import running. Double-click the tray icon 
 
 ### 3. Check the results
 
+The dashboard tracks three stages independently. **Camera** measures bytes in the current read plan. **Destination** counts source entries saved or matched to existing files. **Verification** counts entries whose saved copies passed the checksum check. The graphs show recent throughput, so a duplicate can advance the entry count without adding bytes written.
+
+The time beside the camera graph estimates remaining USB reads. Wait for **Safe to disconnect** or successful completion before unplugging. The app still needs to check the SSD after the last camera read. In direct mode, keep the camera connected through final verification.
+
+Turn off **Following latest** to inspect earlier rows. Double-click a saved file to reveal it in Explorer. Use the theme button in the header to switch the dashboard between light and dark mode.
+
 Each counter shows **entries checked / files found**, with verified and rechecked entries listed separately. For example, **JPEG 275 / 283** means eight JPEG entries still need checking. Matching copies on two cards share one destination check, so both entries can advance together.
 
 Open **Folders** to inspect the saved files. Review anything sent to **Missing metadata** or **Unknown files**. For a file-by-file report, open `%LOCALAPPDATA%\XT6Import\reconciliation.tsv` in a spreadsheet.

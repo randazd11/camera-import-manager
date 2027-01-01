@@ -10,7 +10,7 @@ try {
  .\InteropBuild.exe
  if ($LASTEXITCODE -ne 0){throw 'Windows interop generation failed'}
  $common=@('/r:PortableDeviceApiLib.dll','Camera.cs','Stamp.cs','Import.cs','Profiles.cs','CardFormat.cs','NasVerifier.cs')
- Compile-Importer /target:winexe /win32icon:Camera.ico /resource:Camera.ico /out:CameraImportManager.exe @common Dashboard.cs Settings.cs
+ Compile-Importer /target:winexe /win32icon:Camera.ico /resource:Camera.ico /out:CameraImportManager.exe @common Dashboard.cs Overview.cs Settings.cs
  Compile-Importer /out:Inspect.exe @common Probe.cs
  Compile-Importer /out:Validate.exe @common Validate.cs
  Compile-Importer /out:CheckNas.exe NasVerifier.cs CheckNas.cs
