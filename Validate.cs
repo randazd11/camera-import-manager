@@ -34,6 +34,7 @@ class Validate {
  var offline=job();offline.Root=Path.Combine(tmp,"unavailable");File.WriteAllText(offline.Root,"offline");
  try{offline.Run();throw new Exception("Expected network interruption");}catch(IOException){}
  Assert(File.Exists(offline.ReadyFile),"offline camera dump survives upload failure");
+ File.Delete(offline.Root); // Restore the unavailable destination captured in the SSD queue.
  var restore=job();restore.Inventory=()=>{throw new Exception("Camera needed after release");};restore.Read=null;restore.Run();
  Assert(restore.Complete&&restore.Verified==9&&!File.Exists(restore.ReadyFile),"finish from SSD without connected camera");
  var d=job();var damaged=b.Outcomes["1/A.JPG"];var stamp=File.GetLastWriteTimeUtc(damaged);

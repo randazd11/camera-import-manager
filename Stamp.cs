@@ -7,8 +7,8 @@ static class Stamp {
  public static string Kind(string name){
  switch(Path.GetExtension(name).ToUpperInvariant()){
  case ".JPEG":case ".JPG":return "JPEG";
- case ".RAF":return "RAW";
- case ".MOV":case ".MP4":return "VIDEO";
+ case ".RAF":case ".DNG":case ".NEF":case ".NRW":case ".ARW":case ".CR2":case ".CR3":case ".ORF":case ".RW2":case ".PEF":case ".SRW":return "RAW";
+ case ".MOV":case ".MP4":case ".M4V":case ".AVI":case ".MTS":case ".M2TS":case ".MXF":return "VIDEO";
  default:return "REVIEW";}
  }
  static uint U(byte[] b,int p,bool little=false,int count=4){
@@ -17,14 +17,18 @@ static class Stamp {
  static byte[] Read(Stream s,int count){byte[] b=new byte[count];int p=0;
  while(p<count){int n=s.Read(b,p,count-p);if(n==0)throw new EndOfStreamException();p+=n;}return b;}
  static DateTime Photo(Stream s,bool raf){
- if(raf){var h=Read(s,92);if(Encoding.ASCII.GetString(h,0,15)!="FUJIFILMCCD-RAW")return default(DateTime);s.Position=U(h,84);}
+ if(raf){var h=Read(s,92);if((h[0]==73&&h[1]==73)||(h[0]==77&&h[1]==77)){s.Position=0;var tiff=Read(s,(int)Math.Min(s.Length,1048576));var exif=new byte[tiff.Length+6];Buffer.BlockCopy(tiff,0,exif,6,tiff.Length);return Exif(exif);}if(Encoding.ASCII.GetString(h,0,15)!="FUJIFILMCCD-RAW")return default(DateTime);s.Position=U(h,84);}
  if(s.ReadByte()!=255||s.ReadByte()!=216)return default(DateTime);
  for(int j=0;j<100;j++){
  if(s.ReadByte()!=255)break;int marker=s.ReadByte();if(marker==218||marker==217)break;
  int len=(s.ReadByte()<<8)+s.ReadByte()-2;if(len<0)break;
  if(marker!=225){s.Position+=len;continue;}
  var b=Read(s,len);if(len<14||Encoding.ASCII.GetString(b,0,6)!="Exif\0\0")continue;
- bool le=b[6]==73;if(b[7]!=b[6]||(!le&&b[6]!=77)||U(b,8,le,2)!=42)break;
+ return Exif(b);
+ }return default(DateTime);
+ }
+ static DateTime Exif(byte[] b){
+ bool le=b[6]==73;if(b[7]!=b[6]||(!le&&b[6]!=77)||U(b,8,le,2)!=42)return default(DateTime);
  int dir=6+checked((int)U(b,10,le));
  for(int level=0;level<2;level++){
  int entries=(int)U(b,dir,le,2),next=-1;
@@ -36,7 +40,7 @@ static class Stamp {
  return DateTime.ParseExact(date,"yyyy:MM:dd HH:mm:ss",CultureInfo.InvariantCulture);}
  }
  if(next<0)break;dir=next;}
- }return default(DateTime);
+ return default(DateTime);
  }
  static DateTime Movie(Stream s,long end,bool inner){
  for(int n=0;n<10000&&s.Position+8<=end;n++){

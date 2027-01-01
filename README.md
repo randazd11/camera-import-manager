@@ -1,9 +1,19 @@
-# X-T6 Import Manager 1.1.0
+# X-T6 Import Manager 1.2.0
 
 The dashboard tracks camera bytes separately from storage verification. The app reads the camera into local storage while a second worker uploads unique files and a third reads back the final destinations. Matched entries on both cards share one verification. The numbers above each file type show verified entries out of total entries.
 
 For this Windows PC, using the signed-in account's existing access to
 `D:\Photos\X-T6`.
+
+## Camera settings
+
+Open Camera settings at the top of the dashboard. The X-T6 default works without registration. Connect a different camera in Windows Portable Devices file transfer mode, choose Add connected camera, select it, edit its name and save. Select only cameras you want to import automatically. An individual device profile overrides the default X-T6 profile. If Windows changes its device identifier, register the camera again. Connect one configured camera at a time.
+
+Choose a base folder or enter individual local or UNC paths for JPEG, RAW, video, missing metadata and unknown files. Use dedicated folders. The importer scans these folders to identify existing files. The Folders menu opens individual locations. Two-slot verification requires both X-T6 slot folders to contain entries. For a camera with one storage area, clear that option. Complete verification still requires a stable inventory of all visible sources.
+
+Type a filename pattern or choose a preset. The extension is automatic. For example, {camera}_{yyyy}{MM}{dd}_{original} produces X-T6_20270101_DSCF0123.JPG. Use {yyyy} or {yy} for year, {MM} for month, {dd} for day, {HH} for 24-hour time, {mm} for minutes, {ss} for seconds, {original} for the original stem and {camera} for your profile name. Matching JPEG and RAW patterns keep pairs together. Later collisions use _001, _002 and so on. A pattern requiring a missing date uses the missing metadata folder. Review patterns accept only camera and original tokens. Additional camera formats vary in metadata support, so use {original} for unsupported RAW or video dates.
+
+Profiles are stored in %LOCALAPPDATA%\XT6Import\profiles.xml. Copy this file separately to preserve custom settings when rebuilding the PC. The source backup excludes personal settings. Saved changes apply to new sessions. Interrupted and staged sessions retain their original settings. Existing media is never reorganised by editing a profile.
 
 ## Build from GitHub
 

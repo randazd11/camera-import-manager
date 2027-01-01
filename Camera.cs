@@ -25,20 +25,36 @@ class Camera:IDisposable {
  IPortableDeviceResources data;
  static Key K(uint n,string guid="ef6b490d-5cd8-437a-affc-da8b60ee4a3c"){return new Key{fmtid=new Guid(guid),pid=n};}
  static void Free(object o){if(o!=null)Marshal.ReleaseComObject(o);}
- public static string Find(){
+ public static bool IsXT(string name){
+ return name.Trim().Equals("X-T6",StringComparison.OrdinalIgnoreCase)||name.Trim().Equals("FUJIFILM X-T6",StringComparison.OrdinalIgnoreCase);
+ }
+ public static string Find(){Profile p;return Find(out p);}
+ public static string Find(out Profile selected){
+ var profiles=Profile.Load();selected=profiles[0];string found=null;
+ foreach(var device in Devices()){
+  var key=Profile.DeviceKey(device.Key);
+  var p=profiles.Find(x=>x.Key==key);
+  if(p==null&&IsXT(device.Value))p=profiles[0];
+  if(p==null)continue;
+  if(found!=null)throw new IOException("Connect one configured camera at a time.");
+  found=device.Key;selected=p;
+ }
+ return found;
+ }
+ public static Dictionary<string,string> Devices(){
+ var devices=new Dictionary<string,string>();
  var manager=(DeviceList)(object)new PortableDeviceManagerClass();
  IntPtr arr=IntPtr.Zero;
  try{
- uint n=0;manager.GetDevices(IntPtr.Zero,ref n);if(n==0)return null;
+ uint n=0;manager.GetDevices(IntPtr.Zero,ref n);if(n==0)return devices;
  arr=Marshal.AllocHGlobal(checked((int)n*IntPtr.Size));
  manager.GetDevices(arr,ref n);var ids=new List<string>();
  for(int i=0;i<n;i++){var p=Marshal.ReadIntPtr(arr,i*IntPtr.Size);if(p!=IntPtr.Zero){ids.Add(Marshal.PtrToStringUni(p));Marshal.FreeCoTaskMem(p);}}
- string found=null;
  foreach(string id in ids){
- var name=new StringBuilder(512);uint len=512;manager.Friendly(id,name,ref len);
- if(name.ToString().Trim().Equals("X-T6",StringComparison.OrdinalIgnoreCase)||name.ToString().Trim().Equals("FUJIFILM X-T6",StringComparison.OrdinalIgnoreCase)){
- if(found!=null)throw new IOException("Connect only one X-T6.");found=id;}}
- return found;
+ var name=new StringBuilder(512);uint len=512;
+ try{manager.Friendly(id,name,ref len);devices[id]=name.ToString().Trim();}catch(COMException){}
+ }
+ return devices;
  }finally{if(arr!=IntPtr.Zero)Marshal.FreeHGlobal(arr);Free(manager);}
  }
  public Camera(string id){

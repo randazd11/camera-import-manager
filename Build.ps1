@@ -9,8 +9,8 @@ try {
  Compile-Importer InteropBuild.cs
  .\InteropBuild.exe
  if ($LASTEXITCODE -ne 0){throw 'Windows interop generation failed'}
- $common=@('/r:PortableDeviceApiLib.dll','Camera.cs','Stamp.cs','Import.cs')
- Compile-Importer /target:winexe /out:XT6Import.exe @common Dashboard.cs
+ $common=@('/r:PortableDeviceApiLib.dll','Camera.cs','Stamp.cs','Import.cs','Profiles.cs')
+ Compile-Importer /target:winexe /out:XT6Import.exe @common Dashboard.cs Settings.cs
  Compile-Importer /out:Inspect.exe @common Probe.cs
  Compile-Importer /out:Validate.exe @common Validate.cs
 } finally {Pop-Location}

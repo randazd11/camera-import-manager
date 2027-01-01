@@ -9,6 +9,8 @@ using System.Diagnostics;
 class Import {
  public const string Share=@"D:\Photos\X-T6";
  public string Root=Share;
+ public Profile Config;
+ public Action<Profile> UsingProfile=p=>{};
  public string State=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"XT6Import");
  public Action<string,string,int> Status;
  public Action<Entry,string,string> Row;
@@ -23,7 +25,7 @@ class Import {
  Dictionary<string,string> hashes=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
  Dictionary<string,string> pairs=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
  Dictionary<string,string> cache=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
- string[] dirs={"JPEG","RAW","VIDEO",@"REVIEW\Missing Metadata",@"REVIEW\Unknown File Types"};
+ string[] dirs;
  static string Hex(byte[] b){return BitConverter.ToString(b).Replace("-","");}
  static string Key(FileInfo f){return f.Length+"|"+f.LastWriteTimeUtc.Ticks+"|"+f.FullName;}
  public static string Digest(string path,Action<int> progress=null){using(var s=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,1048576,FileOptions.SequentialScan))using(var h=new SHA256CryptoServiceProvider()){
@@ -35,19 +37,18 @@ class Import {
  string file=Path.Combine(State,"index.tsv");
  var old=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
  if(File.Exists(file))foreach(string line in File.ReadLines(file)){var p=line.Split('\t');if(p.Length==2&&p[1].Length==64)old[p[0]]=p[1];}
- foreach(var dir in dirs){
- string d=Path.Combine(Root,dir);Directory.CreateDirectory(d);
+ foreach(var d in dirs.Distinct(StringComparer.OrdinalIgnoreCase)){
+ Directory.CreateDirectory(d);
  foreach(string path in Directory.EnumerateFiles(d)){
- Check();var f=new FileInfo(path);if(f.Length==0)continue;
+ Check();var f=new FileInfo(path);if(f.Length==0||f.Extension.Equals(".partial",StringComparison.OrdinalIgnoreCase))continue;
  string hash,key=Key(f);if(!old.TryGetValue(key,out hash))hash=Digest(path);
- hashes[hash]=path;cache[key]=hash;
+ hashes[d+"|"+hash]=path;cache[key]=hash;
  }}
  }
  void Save(){
  string file=Path.Combine(State,"index.tsv");
  File.WriteAllLines(file,cache.Select(p=>p.Key+"\t"+p.Value));
  }
- string Physical(string folder,string name){return Path.Combine(Root,folder,name);}
  static string Safe(string s){
  foreach(char c in Path.GetInvalidFileNameChars())s=s.Replace(c,'_');
  s=s.Trim().TrimEnd('.');if(s.Length==0)s="unknown";
@@ -55,17 +56,22 @@ class Import {
  return s.Length>125?s.Substring(0,100)+Path.GetExtension(s).Substring(0,Math.Min(15,Path.GetExtension(s).Length)):s;
  }
  string Pair(Entry e){return Path.ChangeExtension(e.Path,null);}
+ bool IsReview(string path){return dirs.Skip(3).Any(d=>string.Equals(Path.GetDirectoryName(path),d,StringComparison.OrdinalIgnoreCase));}
  string Target(Entry item,string temp){
- string kind=Stamp.Kind(item.Name),name=Safe(item.Name),ext=Path.GetExtension(name).ToUpperInvariant();
- string time=Stamp.Get(temp,kind);string stem=time;
- if(time==null){kind=kind=="REVIEW"?dirs[4]:dirs[3];stem=Path.GetFileNameWithoutExtension(name);ext=Path.GetExtension(name);}
- bool photo=kind=="JPEG"||kind=="RAW";
+ string kind=Stamp.Kind(item.Name),name=Safe(item.Name),ext=Path.GetExtension(name);
+ int i=kind=="JPEG"?0:kind=="RAW"?1:kind=="VIDEO"?2:4;
+ string original=Path.GetFileNameWithoutExtension(name);
+ string time=Stamp.Get(temp,kind);
+ string stem=Config.Stem(i,time,original);
+ if(stem==null){i=3;stem=Config.Stem(i,null,original);}
+ if(i<3)ext=ext.ToUpperInvariant();
+ bool photo=i<2&&Config.Patterns[0]==Config.Patterns[1];
  string mate;
- if(photo&&pairs.TryGetValue(Pair(item),out mate)&&mate.StartsWith(time,StringComparison.Ordinal)&&!File.Exists(Physical(kind,mate+ext)))return Physical(kind,mate+ext);
- for(int i=0;i<100000;i++){
- string suffix=i==0?"":"_"+i.ToString("000");string proposed=stem+suffix;
- if(photo&&(File.Exists(Physical("JPEG",proposed+".JPG"))||File.Exists(Physical("JPEG",proposed+".JPEG"))||File.Exists(Physical("RAW",proposed+".RAF"))))continue;
- string path=Physical(kind,proposed+ext);if(!File.Exists(path))return path;
+ if(photo&&pairs.TryGetValue(Pair(item),out mate)&&(mate==stem||mate.StartsWith(stem+"_",StringComparison.OrdinalIgnoreCase))&&!File.Exists(Path.Combine(dirs[i],mate+ext)))return Path.Combine(dirs[i],mate+ext);
+ for(int n=0;n<100000;n++){
+ string proposed=stem+(n==0?"":"_"+n.ToString("000"));
+ if(photo&&(File.Exists(Path.Combine(dirs[0],proposed+".JPG"))||File.Exists(Path.Combine(dirs[0],proposed+".JPEG"))||File.Exists(Path.Combine(dirs[1],proposed+(kind=="RAW"?ext:".RAF")))))continue;
+ string path=Path.Combine(dirs[i],proposed+ext);if(!File.Exists(path))return path;
  }throw new IOException("Name collision limit.");
  }
  sealed class Copy {
@@ -110,7 +116,9 @@ class Import {
  List<Entry> Resume(Dictionary<string,string> local){
   var list=new List<Entry>();var lines=File.ReadAllLines(ReadyFile);
   if(lines.Length<2||lines[0]!=Token(string.Join("\n",lines.Skip(1))))throw new IOException("Damaged SSD inventory. Keep the cards and staging folder.");
-  foreach(var line in lines.Skip(1)){
+  bool hasProfile=lines[1].StartsWith("PROFILE\t",StringComparison.Ordinal);
+  Config=hasProfile?Profile.Unpack(lines[1].Substring(8)):Profile.Default(Root);
+  foreach(var line in lines.Skip(hasProfile?2:1)){
    var p=line.Split('\t');
    if(p.Length!=6||!IsHash(p[5]))throw new IOException("Invalid SSD checkpoint.");
    var e=new Entry{Id=Decode(p[0]),Path=Decode(p[1]),Slot=Decode(p[2]),Name=Decode(p[3]),Size=long.Parse(p[4])};
@@ -142,12 +150,14 @@ class Import {
   return hash;
  }
  void Upload(Copy c){
-  string path;var item=c.Item;
-  bool existing=hashes.TryGetValue(c.Hash,out path)&&File.Exists(path)&&new FileInfo(path).Length==item.Size;
+  var item=c.Item;
+  string target=Target(item,c.Local),dir=Path.GetDirectoryName(target);
+  string key=dir+"|"+c.Hash,path;
+  bool existing=hashes.TryGetValue(key,out path)&&File.Exists(path)&&new FileInfo(path).Length==item.Size;
   if(!existing){
-   string temp=Path.Combine(Root,".xt6-"+c.Hash+".partial");
+   string temp=Path.Combine(dir,".xt6-"+c.Hash+".partial");
    if(File.Exists(temp)&&(new FileInfo(temp).Length!=item.Size||Digest(temp)!=c.Hash))
-    temp=Path.Combine(Root,".xt6-"+Guid.NewGuid().ToString("N")+".partial");
+    temp=Path.Combine(dir,".xt6-"+Guid.NewGuid().ToString("N")+".partial");
    if(!File.Exists(temp)){
     using(var input=File.OpenRead(c.Local))
     using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None,1048576)){
@@ -156,12 +166,12 @@ class Import {
      output.Flush(true);
     }
    }
-   path=Target(item,c.Local);
+   path=target;
    File.Move(temp,path);
-   hashes[c.Hash]=path;
+   hashes[key]=path;
   }
   c.Path=path;c.Existing=existing;
-  if(!path.StartsWith(Path.Combine(Root,"REVIEW")+@"\",StringComparison.OrdinalIgnoreCase)&&Stamp.Kind(item.Name)!="VIDEO")
+  if(!IsReview(path)&&Stamp.Kind(item.Name)!="VIDEO")
    pairs[Pair(item)]=Path.GetFileNameWithoutExtension(path);
   Row(item,existing?"Already stored":"Copied",path);
   Count(0,1,0,0,0);
@@ -183,6 +193,8 @@ class Import {
   var local=new Dictionary<string,string>();
   bool resume=File.Exists(ReadyFile);
   var list=resume?Resume(local):Inventory();
+  if(Config==null)Config=Profile.Default(Root);
+
   if(list.Count==0)throw new IOException("Empty inventory. Keep both cards.");
   ShowFiles(list);
   Total=list.Sum(e=>Math.Max(0L,e.Size));
@@ -191,6 +203,16 @@ class Import {
    throw new IOException("Ambiguous camera inventory.");
   string session=Token(Device+"\n"+string.Join("\n",expected.OrderBy(s=>s,StringComparer.Ordinal)));
   string journal=Path.Combine(State,"staging.tsv"),report=Path.Combine(State,"reconciliation.tsv");
+  string frozen=Path.Combine(State,"staging-profile.tsv");
+  if(!resume){
+   if(Device!=""&&File.Exists(frozen)){
+    var fields=File.ReadAllText(frozen).Trim().Split('\t');
+    if(fields.Length==2&&fields[0]==session)Config=Profile.Unpack(fields[1]);
+   }
+   Config.Validate();
+   WriteAtomic(frozen,new[]{session+"\t"+Config.Pack()});
+  }
+  dirs=Config.Folders;UsingProfile(Config);
   if(!resume&&Device!=""&&File.Exists(journal)){
    foreach(string line in File.ReadLines(journal)){
     var cols=line.Split('\t');
@@ -252,11 +274,11 @@ class Import {
    }
    upload.CompleteAdding();
    if(!resume){
-    Status("Reconciling","Rescanning both slots before releasing the camera",-1);
+    Status("Reconciling","Rescanning USB storage before releasing the camera",-1);
     var after=Inventory();
     Stable=after.Count==list.Count&&expected.SetEquals(after.Select(e=>e.Identity));
     WriteAtomic(Path.Combine(State,"after.tsv"),after.Select(e=>e.Path+"\t"+e.Size));
-    if(!Stable||!list.Any(e=>e.Slot=="Slot 1"||e.Slot=="1")||!list.Any(e=>e.Slot=="Slot 2"||e.Slot=="2"))Errors++;
+    if(!Stable||(Config.TwoSlots&&(!list.Any(e=>e.Slot=="Slot 1"||e.Slot=="1")||!list.Any(e=>e.Slot=="Slot 2"||e.Slot=="2"))))Errors++;
     if(Errors==0){
      Status("Checking SSD","Validating local copies before disconnect",0);
      long checkedLocal=0;
@@ -264,7 +286,7 @@ class Import {
       if(Digest(copy.Local,n=>{Check();checkedLocal+=n;Status("Checking SSD",copy.Item.Name,(int)(100*checkedLocal/uniqueBytes));})!=copy.Hash)
        throw new IOException("SSD readback failed for "+copy.Item.Name);
      }
-     var lines=records.Select(r=>Record(r.Key,r.Value.Hash)).ToArray();
+     var lines=new[]{"PROFILE\t"+Config.Pack()}.Concat(records.Select(r=>Record(r.Key,r.Value.Hash))).ToArray();
      WriteAtomic(ReadyFile,new[]{Token(string.Join("\n",lines))}.Concat(lines));
     }
    }else Stable=true;
@@ -277,7 +299,7 @@ class Import {
    upload.CompleteAdding();uploader.Join();verifier.Join();
    upload.Dispose();verify.Dispose();
   }
-  if(uploadError!=null||verifyError!=null)throw new IOException("storage transfer paused. "+(uploadError??verifyError).Message);
+  if(uploadError!=null||verifyError!=null)throw new IOException("Destination transfer paused. "+(uploadError??verifyError).Message);
   var linesOut=new List<string>{"Source\tBytes\tSHA256\tDestination\tResult"};
   foreach(var c in jobs.Values){
    var info=new FileInfo(c.Path);
@@ -290,13 +312,13 @@ class Import {
    bool match=copy.Verified&&copy.Item.Size==item.Size;
    linesOut.Add(item.Path+"\t"+item.Size+"\t"+copy.Hash+"\t"+copy.Path+"\t"+(match?"Verified":"Mismatch"));
    if(!match){Errors++;Row(item,"Mismatch",copy.Path);continue;}
-   if(copy.Path.StartsWith(Path.Combine(Root,"REVIEW")+@"\",StringComparison.OrdinalIgnoreCase))Reviews++;
+   if(IsReview(copy.Path))Reviews++;
    Verified++;Outcomes[item.Path]=copy.Path;
   }
   WriteAtomic(report,linesOut);Save();
   Complete=Stable&&Errors==0&&Verified==list.Count&&checkedBytes==uniqueBytes&&checkedCount==unique;
   if(Complete){
-   File.Delete(ReadyFile);File.Delete(journal);
+   File.Delete(ReadyFile);File.Delete(journal);File.Delete(frozen);
    foreach(var c in jobs.Values)File.Delete(c.Local);
   }
   Status(Complete?"USB files verified":"Verification incomplete",
