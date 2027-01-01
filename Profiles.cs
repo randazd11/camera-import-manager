@@ -14,6 +14,7 @@ public sealed class Profile {
  public string Key="XT6", Name="X-T6";
  public bool TwoSlots=true;
  public bool LocalStaging=true;
+ public bool Incremental;
  public string[] Folders;
  public string[] Patterns;
  public static Profile Default(string root){

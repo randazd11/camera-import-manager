@@ -11,6 +11,7 @@ class Settings : Form {
  readonly TextBox alias=new TextBox{Width=190};
  readonly CheckBox dual=new CheckBox{Text="Require both X-T6 slots",AutoSize=true};
  readonly CheckBox staging=new CheckBox{Text="Local staging",AutoSize=true};
+ readonly CheckBox incremental=new CheckBox{Text="Incremental imports",AutoSize=true};
  readonly Label modeNote=new Label{AutoSize=true,Margin=new Padding(10,5,0,0)};
  readonly TextBox[] folders=new TextBox[5];
  readonly ComboBox[] patterns=new ComboBox[5];
@@ -39,8 +40,9 @@ class Settings : Form {
   line.Controls.AddRange(new Control[]{LabelOf("Camera name"),alias,dual,Cmd("Choose base folder…",BaseFolder)});
   page.Controls.Add(line);
   var mode=new FlowLayoutPanel{Dock=DockStyle.Fill};
-  mode.Controls.AddRange(new Control[]{staging,modeNote});
+  mode.Controls.AddRange(new Control[]{staging,incremental,modeNote});
   staging.CheckedChanged+=(o,e)=>ShowMode();
+  incremental.CheckedChanged+=(o,e)=>ShowMode();
   page.Controls.Add(mode);
   var table=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=4,RowCount=11};
   table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,153));table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,55));
@@ -73,12 +75,13 @@ class Settings : Form {
   Populate(Math.Max(0,profiles.FindIndex(p=>p.Key==key)));
  }
  void ShowMode(){
-  modeNote.Text=staging.Checked?"On   ·   Save to the PC first. Unplug when the SSD check finishes.":"Off   ·   Write directly to the destination. Stay connected until verification finishes.";
+  modeNote.Text=(staging.Checked?"Stage to SSD":"Direct transfer")+(incremental.Checked?"   ·   Reuse earlier checks. Full scan required to format.":"   ·   Read every camera file.");
  }
  void CaptureFields(){
   if(current<0||loading)return;
   var p=profiles[current];p.Name=alias.Text.Trim();p.TwoSlots=dual.Checked;
   p.LocalStaging=staging.Checked;
+  p.Incremental=incremental.Checked;
   for(int i=0;i<5;i++){p.Folders[i]=folders[i].Text.Trim();p.Patterns[i]=patterns[i].Text;}
  }
  void Populate(int i){
@@ -86,7 +89,7 @@ class Settings : Form {
  }
  void SelectProfile(int i){
   loading=true;current=i;var p=profiles[i];alias.Text=p.Name;dual.Checked=p.TwoSlots;
-  staging.Checked=p.LocalStaging;ShowMode();
+  staging.Checked=p.LocalStaging;incremental.Checked=p.Incremental;ShowMode();
   remove.Enabled=i!=0;
   for(int j=0;j<5;j++){folders[j].Text=p.Folders[j];patterns[j].Text=p.Patterns[j];}
   loading=false;Preview();

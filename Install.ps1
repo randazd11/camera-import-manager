@@ -1,5 +1,5 @@
 $ErrorActionPreference='Stop'
-$folder=Join-Path $env:LOCALAPPDATA 'Programs\CameraImportManager\1.4.0'
+$folder=Join-Path $env:LOCALAPPDATA 'Programs\CameraImportManager\1.6.1'
 [IO.Directory]::CreateDirectory($folder) | Out-Null
 foreach($file in @('CameraImportManager.exe','PortableDeviceApiLib.dll')){
  $source=Join-Path $PSScriptRoot $file
@@ -14,6 +14,7 @@ foreach($location in @('DesktopDirectory','Startup')){
  $parent=[Environment]::GetFolderPath($location)
  $link=$shell.CreateShortcut((Join-Path $parent 'Camera Import Manager.lnk'))
  $link.TargetPath=$exe
+ $link.IconLocation="$exe,0"
  $link.WorkingDirectory=$folder
  if($location -eq 'Startup'){$link.Arguments='/tray'}else{$link.Arguments=''}
  $link.Save()

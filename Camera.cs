@@ -12,10 +12,23 @@ interface DeviceList {
  void Refresh();
  void Friendly([MarshalAs(UnmanagedType.LPWStr)]string id,[Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder name,ref uint len);
 }
+[StructLayout(LayoutKind.Explicit,Size=24)]
+struct CameraValue {
+ [FieldOffset(0)] public ushort Type;
+ [FieldOffset(8)] public long Value;
+}
+[ComImport, Guid("6848f6f2-3155-4f86-b6f5-263eeeab3143"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface CameraValues {
+ void GetCount(out uint count);
+ void GetAt(uint index,out Key key,out CameraValue value);
+ void SetValue(ref Key key,ref CameraValue value);
+ void GetValue(ref Key key,out CameraValue value);
+}
 class Entry {
  public string Id,Name,Path,Slot;
+ public string Revision="";
  public long Size;
- public string Identity {get{return Path+"|"+Size+"|"+Id;}}
+ public string Identity {get{return Path+"|"+Size+"|"+Id+(string.IsNullOrEmpty(Revision)?"":"|"+Revision);}}
 }
 partial class Camera:IDisposable {
  IPortableDeviceKeyCollection fields;
@@ -63,7 +76,7 @@ partial class Camera:IDisposable {
  var v=(IPortableDeviceValues)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("0c15d503-d017-47ce-9016-7b3f978721cc")));
  try{var k=K(9,"204d9f0c-2292-4080-9f42-40664e70f859");v.SetUnsignedIntegerValue(ref k,writable?0xc0000000u:0x80000000u);
  device.Open(id,v);device.Content(out content);content.Properties(out props);content.Transfer(out data);
- fields=(IPortableDeviceKeyCollection)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("de2d022d-2480-43be-97f0-d1fa2cf98f4f")));foreach(uint p in new uint[]{4,7,11,12}){var key=K(p);fields.Add(ref key);}}
+ fields=(IPortableDeviceKeyCollection)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("de2d022d-2480-43be-97f0-d1fa2cf98f4f")));foreach(uint p in new uint[]{4,5,7,11,12,18,19}){var key=K(p);fields.Add(ref key);}}
  catch{Dispose();throw;}finally{Free(v);}
  }
  public bool FormatAdvertised(){
@@ -73,18 +86,35 @@ partial class Camera:IDisposable {
  }finally{Free(keys);Free(caps);}
  }
  static string Text(IPortableDeviceValues v,uint id){var k=K(id);string s;try{v.GetStringValue(ref k,out s);return s;}catch(COMException){return null;}}
+ [DllImport("ole32.dll")]static extern int PropVariantClear(ref CameraValue value);
+ // WPD dates are VT_DATE or VT_FILETIME. Keep the raw value independent of locale.
+ internal static string DateKey(IPortableDeviceValues props,uint id){
+  var key=K(id);CameraValue v;
+  try{((CameraValues)props).GetValue(ref key,out v);}catch(COMException){return "";}
+  try{
+   if(v.Type==7){
+    var day=BitConverter.Int64BitsToDouble(v.Value);
+    if(!(day>=36526 && day<109575))return "";
+   }else if(v.Type!=64||v.Value<125911584000000000L||v.Value>157469184000000000L)return "";
+   return v.Type+":"+v.Value;
+  }finally{PropVariantClear(ref v);}
+ }
  public IEnumerable<Entry> Scan(string parent="DEVICE",string prefix="",string slot="",int depth=0){
  if(depth>24)throw new IOException("Unexpected camera folder depth.");
  IEnumPortableDeviceObjectIDs it;content.EnumObjects(0,parent,null,out it);
  try{
  while(true){
  uint got=0;string id;it.Next(1,out id,ref got);if(got==0)break;
- IPortableDeviceValues v;props.GetValues(id,fields,out v);string name;bool folder;long size=-1;
+ IPortableDeviceValues v;props.GetValues(id,fields,out v);string name,revision="";bool folder;long size=-1;
  try{
  var key=K(7);Guid type;try{v.GetGuidValue(ref key,out type);}catch(COMException){type=Guid.Empty;}
  folder=type==new Guid("99ed0160-17ff-4c44-9d98-1d7a6f941921")||type==new Guid("27e2e392-a111-48e0-ab0c-e17705a05f85");
  name=Text(v,12)??Text(v,4);if(string.IsNullOrWhiteSpace(name))name="unknown-"+id;
- if(!folder){key=K(11);ulong bytes;try{v.GetUnsignedLargeIntegerValue(ref key,out bytes);size=checked((long)bytes);}catch(COMException){}}
+ if(!folder){
+  key=K(11);ulong bytes;try{v.GetUnsignedLargeIntegerValue(ref key,out bytes);size=checked((long)bytes);}catch(COMException){}
+  var modified=DateKey(v,19);var created=DateKey(v,18);
+  if(modified!=""||created!="")revision=modified+"|"+created+"|"+Text(v,5);
+ }
  }finally{Free(v);}
  string path=prefix+"/"+name;
  if(folder){
@@ -92,7 +122,7 @@ partial class Camera:IDisposable {
  if(s=="SLOT1"||s=="SLOT2")s="Slot "+s[4];else s=slot;
  if(Trace!=null)Trace(path);
  foreach(var item in Scan(id,path,s,depth+1))yield return item;
- }else yield return new Entry{Path=path,Name=name,Slot=slot,Size=size,Id=id};
+ }else yield return new Entry{Path=path,Name=name,Slot=slot,Size=size,Id=id,Revision=revision};
  }
  }finally{Free(it);}
  }

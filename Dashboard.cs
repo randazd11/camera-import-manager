@@ -14,14 +14,16 @@ class Dashboard:Form {
  readonly string[] kinds={"JPEG","RAW","VIDEO","REVIEW"};
  readonly Label[] titles=new Label[4],counts=new Label[4];
  readonly ProgressBar[] meters=new ProgressBar[4];
- readonly int[] totals=new int[4],stored=new int[4],verified=new int[4];
+ readonly int[] totals=new int[4],stored=new int[4],verified=new int[4],rechecked=new int[4];
  void UpdateCounts(int i){
- titles[i].Text=(i==3?"OTHER":kinds[i])+"    "+verified[i]+" / "+totals[i];
- counts[i].Text=stored[i]+(active.LocalStaging?" staged  ·  ":" copied  ·  ")+verified[i]+" verified";
- meters[i].Value=totals[i]==0?0:verified[i]*100/totals[i];
+ int done=verified[i]+rechecked[i];
+ titles[i].Text=(i==3?"OTHER":kinds[i])+"    "+done+" / "+totals[i];
+ counts[i].Text=rechecked[i]>0?verified[i]+" verified  ·  "+rechecked[i]+" rechecked":
+  stored[i]+(active.LocalStaging?" staged  ·  ":" copied  ·  ")+verified[i]+" verified";
+ meters[i].Value=totals[i]==0?0:done*100/totals[i];
  }
  void ResetCounts(){
- for(int i=0;i<4;i++){totals[i]=stored[i]=verified[i]=0;UpdateCounts(i);}
+ for(int i=0;i<4;i++){totals[i]=stored[i]=verified[i]=rechecked[i]=0;UpdateCounts(i);}
  }
  ProgressBar bar=new ProgressBar();
  ListView grid=new ListView();
@@ -88,6 +90,7 @@ class Dashboard:Form {
  static Button ButtonOf(string s,Action act){
  var b=new Button{Text=s,FlatStyle=FlatStyle.Flat,ForeColor=Color.White,BackColor=Teal,AutoSize=true,Padding=new Padding(10,3,10,3),Cursor=Cursors.Hand};b.FlatAppearance.BorderSize=0;b.Click+=(o,e)=>act();return b;}
  public Dashboard(){
+ Icon=new Icon(typeof(Dashboard),"Camera.ico");
  Text="Camera Import Manager";AutoScaleMode=AutoScaleMode.Dpi;Font=new Font("Segoe UI",10);BackColor=Paper;
  StartPosition=FormStartPosition.CenterScreen;Size=new Size(1140,770);MinimumSize=new Size(900,650);
  var pane=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=11,Padding=new Padding(24,14,24,14)};
@@ -126,18 +129,19 @@ class Dashboard:Form {
  var tools=new FlowLayoutPanel{Dock=DockStyle.Fill};
 
  tools.Controls.Add(ButtonOf("Folders",OpenFolder));
- tools.Controls.Add(ButtonOf("Rescan when idle",()=>{if(!busy&&!formatting){LockFormat();retry=true;}}));
+ tools.Controls.Add(ButtonOf("Full rescan",()=>{if(!busy&&!formatting){LockFormat();retry=true;}}));
  format=ButtonOf("Format cards on camera…",RequestFormat);
  format.EnabledChanged+=(o,e)=>format.BackColor=format.Enabled?Color.FromArgb(151,43,36):Color.FromArgb(215,224,231);
  format.Enabled=false;tools.Controls.Add(format);
  tools.Controls.Add(ButtonOf("Minimise to tray",()=>Hide()));
  pane.Controls.Add(tools);footer=Box("",9);pane.Controls.Add(footer);SetProfile(active);
- tray=new NotifyIcon{Text=Text,Visible=true,Icon=SystemIcons.Application};
+ var smallIcon=new Icon(Icon,SystemInformation.SmallIconSize);
+ tray=new NotifyIcon{Text=Text,Icon=smallIcon,Visible=true};
  tray.DoubleClick+=(o,e)=>Reveal();var menu=new ContextMenuStrip();
  menu.Items.Add("Show dashboard",null,(o,e)=>Reveal());menu.Items.Add("Exit importer",null,(o,e)=>Close());tray.ContextMenuStrip=menu;
  FormClosing+=(o,e)=>{
   if(formatting&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;return;}
-  exit=true;tray.Visible=false;tray.Dispose();
+  exit=true;tray.Visible=false;tray.Dispose();smallIcon.Dispose();
  };
  Shown+=(o,e)=>{
  if(!File.Exists(Profile.FilePath)){
@@ -154,7 +158,7 @@ class Dashboard:Form {
  Interlocked.Exchange(ref usbProgress,p=="Scanning cards"||p=="Reconciling"||p=="Opening camera file"||p=="Reading camera"?DateTime.UtcNow.Ticks:0);
  if((p=="Reading camera"||p=="Checking SSD")&&DateTime.UtcNow.Ticks-tick<2000000)return;
  tick=DateTime.UtcNow.Ticks;
- if(p=="Camera finished"||p=="Storage verification"||p=="Opening camera file"||p=="Camera read stalled"||tick-lastWrite>20000000||p=="USB files verified"||p=="Verification incomplete"||p=="Import interrupted"){
+ if(p=="Camera finished"||p=="Storage verification"||p=="Opening camera file"||p=="Camera read stalled"||tick-lastWrite>20000000||p=="USB files verified"||p=="Incremental complete"||p=="Verification incomplete"||p=="Import interrupted"){
  lastWrite=tick;try{Directory.CreateDirectory(statePath);File.WriteAllText(Path.Combine(statePath,"current.txt"),p+" "+value+"% "+msg);}catch(IOException){} }
  bool transfer=p=="Opening camera file"||p=="Reading camera"||p=="Saving destination";
  string title=transfer?(active.LocalStaging?"Camera to SSD":"Camera to destination"):p=="Verifying Storage"?"2 of 3    Verifying unique bytes on Storage":p=="Reconciling"?"Checking USB inventory":p;
@@ -169,6 +173,8 @@ class Dashboard:Form {
  int idx=Array.IndexOf(kinds,Stamp.Kind(e.Name));
  if(status=="On SSD"||status=="Transferred")stored[idx]++;
  if(status.StartsWith("Verified"))verified[idx]++;
+ if(status=="Rechecked")rechecked[idx]++;
+ if(status=="Mismatch"&&rows.TryGetValue(e.Identity,out l)&&l.SubItems[3].Text=="Rechecked")rechecked[idx]--;
  if(status=="Mismatch"&&rows.TryGetValue(e.Identity,out l)&&l.SubItems[3].Text.StartsWith("Verified"))verified[idx]--;
  UpdateCounts(idx);
  if(!rows.TryGetValue(e.Identity,out l)){
@@ -217,8 +223,8 @@ class Dashboard:Form {
   });
  }
  class EmptyCamera:Exception {}
- void ProcessCamera(string id,Profile profile){
-  var job=new Import{Device=id??"",Config=profile};
+ void ProcessCamera(string id,Profile profile,bool fullScan,bool restartReads){
+  var job=new Import{Device=id??"",Config=profile,FullScan=fullScan,RestartReads=restartReads};
   job.UsingProfile=p=>UI(()=>{SetProfile(p);if(!p.LocalStaging)warning.Text="Direct transfer. Keep the camera connected until verification finishes.";});
   bool restored=File.Exists(job.ReadyFile);
   if(!restored)UI(()=>SetProfile(profile));
@@ -248,7 +254,7 @@ class Dashboard:Form {
     long now=DateTime.UtcNow.Ticks;
     if(now-lastUpdate<2000000&&bytes!=all&&verifiedCount<total)return;
     lastUpdate=now;
-    string text="Storage   "+sent+" uploaded or matched    ·    "+verifiedCount+" verified    ·    "+total+" unique found    ·    "+(bytes/1e9).ToString("0.00")+" GB checked";
+    string text="SHA-256    ·    "+sent+" uploaded or matched    ·    "+verifiedCount+" / "+total+" unique verified    ·    "+(bytes/1e9).ToString("0.00")+" GB checked";
     UI(()=>{summary.Text=text;if(Interlocked.CompareExchange(ref ready,0,0)==1&&all>0){bar.Style=ProgressBarStyle.Continuous;bar.Value=(int)Math.Min(99,100*bytes/all);}});
    };
    job.CameraReady=()=>{
@@ -256,7 +262,7 @@ class Dashboard:Form {
     Interlocked.Exchange(ref ready,1);
     UI(()=>{
      warning.Text=restored?"Resuming from the SSD. Keep the original cards intact.":"Camera finished. Switch it off and disconnect. Keep the cards intact.";
-     if(!restored)tray.ShowBalloonTip(5000,Text,"SSD copies verified. You can switch off and unplug the camera. Keep the cards.",ToolTipIcon.Info);
+     if(!restored)tray.ShowBalloonTip(5000,Text,"Camera reads complete. You can switch off and unplug the camera. Keep the cards.",ToolTipIcon.Info);
     });
     Progress("Storage verification","Checking unique files against their source checksums",job.PercentChecked);
    };
@@ -265,14 +271,15 @@ class Dashboard:Form {
     eligible=job.FormatPlan;format.Enabled=eligible!=null;
     warning.Text=job.Complete?"USB files verified. You can disconnect. Check for hidden files before formatting.":"Verification incomplete. Keep the original media intact.";
     if(job.Complete&&eligible==null)warning.Text="Verified. USB formatting locked. Check both cards and use the camera menu.";
-    tray.ShowBalloonTip(5000,Text,job.Verified+" entries verified. "+warning.Text,job.Complete?ToolTipIcon.Info:ToolTipIcon.Warning);
+    if(job.Complete&&job.Config.Incremental&&!job.FullScan)warning.Text=(job.Verified-job.Reused)+" camera entries verified, "+job.Reused+" previous entries rechecked. Full rescan required to format.";
+    tray.ShowBalloonTip(5000,Text,warning.Text,job.Complete?ToolTipIcon.Info:ToolTipIcon.Warning);
    });
   }finally{if(camera!=null)camera.Dispose();}
  }
  void Watch(){
  new Thread(WatchUsb){IsBackground=true}.Start();
  try{var defaultProfile=Profile.Load()[0];UI(()=>SetProfile(defaultProfile));}catch(Exception ex){Progress("Profile error",ex.Message,-1);}
- string last=null;bool done=false;DateTime next=DateTime.MinValue;
+ string last=null;bool done=false,fullScan=false;DateTime next=DateTime.MinValue;
  Progress("Waiting for camera","Connect your camera in USB CARD READER mode.",0);
  while(!exit){
  try{
@@ -291,15 +298,17 @@ class Dashboard:Form {
  if(last!=null)UI(()=>{LockFormat();warning.Text="Camera disconnected. Formatting locked.";});
  if((last!=null&&!done)||retry){Progress("Waiting for camera","Reconnect the camera to scan both slots again.",0);
  UI(()=>warning.Text="Camera disconnected. Formatting locked.");}
- last=null;done=false;retry=false;
+ last=null;done=false;retry=false;fullScan=false;
  }else if(id!=last||retry||(!done&&DateTime.UtcNow>=next)){
+ bool restartReads=retry;
+ fullScan=retry||(id==last&&fullScan);
  bool open=id!=last||retry||cached;last=id;done=false;retry=false;
  UI(()=>{LockFormat();if(open)Reveal();grid.Items.Clear();rows.Clear();ResetCounts();one.Text="Slot 1    Scanning";two.Text="Slot 2    Scanning";
  summary.Text="Checking camera";warning.Text="Formatting locked   /   Keep the camera connected.";});
  if(cached)Progress("Restoring SSD queue","Rechecking local copies",-1);else Progress("Scanning cards","Reading X-T6 via USB",-1);
  busy=true;
- try{ProcessCamera(id,selection);}finally{busy=false;}
- done=true;
+ try{ProcessCamera(id,selection,fullScan,restartReads);}finally{busy=false;}
+ done=true;fullScan=false;
  if(cached)last=Camera.Find();
  }
  }catch(EmptyCamera){
