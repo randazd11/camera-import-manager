@@ -4,7 +4,10 @@ Plug in your camera to copy photos and videos to your Windows PC or a network dr
 
 If you shoot RAW + JPEG to two cards, one photo can appear as four files. The app keeps one JPEG and one RAW when the copies match, and accounts for all four in the verification report.
 
-[How to install](#how-to-install) · [First import](#your-first-import) · [File naming](#file-naming) · [Recovery](#recovery-and-maintenance)
+> [!WARNING]
+> **Formatting an SD card can permanently erase your photos and videos.** Camera Import Manager only verifies files the camera exposes over USB. A successful import cannot rule out hidden files or damage already present on the card. Before formatting either card, check the [verification report](#3-check-the-results), open representative files from the destination and confirm you have a second verified copy on separate storage. If anything is missing or uncertain, keep both cards intact.
+
+[How to install](#how-to-install) · [First import](#your-first-import) · [File naming](#file-naming) · [Recovery](#recovery-and-maintenance) · [Licence](#licence-and-disclaimer)
 
 ## How to install
 
@@ -56,7 +59,9 @@ Each counter shows **verified files / files found**. For example, **JPEG 275 / 2
 
 Open **Folders** to inspect the saved files. Review anything sent to **Missing metadata** or **Unknown files**. For a file-by-file report, open `%LOCALAPPDATA%\XT6Import\reconciliation.tsv` in a spreadsheet.
 
-> **Disconnecting and formatting are separate decisions.** The app verifies only files the camera exposes over USB. **Format on camera…** opens instructions after verification. The app never erases a card. Check for hidden, protected or newly captured files before formatting on the camera.
+> **Safe to disconnect does not mean safe to format.** With local staging enabled, uploads may still be running. Wait for final destination verification and check that every source entry is marked **Verified**. Matching copies from two cards can point to a single saved file, so they do not count as two independent backups.
+>
+> **Format on camera…** opens instructions only. The app never formats a card. Check both slots for hidden, protected or newly captured files and confirm the selected slot on the camera before formatting.
 
 ## File naming
 
@@ -106,3 +111,9 @@ The app keeps the current session in `%LOCALAPPDATA%\XT6Import`. The files `inve
 Exit the app from the system tray. Remove the Camera Import Manager shortcuts from the desktop and Startup folder, then remove `%LOCALAPPDATA%\Programs\CameraImportManager`. Keep your media folders and any unfinished SSD queue intact.
 
 </details>
+
+## Licence and disclaimer
+
+Camera Import Manager is licensed under the [GNU General Public License, version 3 only](LICENSE) (`GPL-3.0-only`).
+
+This software is provided without warranty to the extent permitted by applicable law. You are responsible for maintaining backups, checking your imported files and deciding whether to format your SD cards. Data loss or corruption can occur even after a successful verification. See [sections 15–17 of the licence](LICENSE) for the full warranty disclaimer and limitations of liability.
