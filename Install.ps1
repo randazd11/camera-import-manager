@@ -1,5 +1,5 @@
 $ErrorActionPreference='Stop'
-$folder=Join-Path $env:LOCALAPPDATA 'Programs\CameraImportManager\1.7.0'
+$folder=Join-Path $env:LOCALAPPDATA 'Programs\CameraImportManager\1.7.1'
 [IO.Directory]::CreateDirectory($folder) | Out-Null
 foreach($file in @('CameraImportManager.exe','PortableDeviceApiLib.dll','CheckNas.exe')){
  $source=Join-Path $PSScriptRoot $file

@@ -75,7 +75,7 @@ class Settings : Form {
   Populate(Math.Max(0,profiles.FindIndex(p=>p.Key==key)));
  }
  void ShowMode(){
-  modeNote.Text=(staging.Checked?"Stage to SSD":"Direct transfer")+(incremental.Checked?"   ·   Reuse earlier checks. Full scan required to format.":"   ·   Read every camera file.");
+  modeNote.Text=(staging.Checked?"Stage to SSD":"Direct transfer")+(incremental.Checked?"   ·   Rescan before formatting if any camera reads were skipped.":"   ·   Read every camera file.");
  }
  void CaptureFields(){
   if(current<0||loading)return;
