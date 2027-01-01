@@ -4,7 +4,7 @@ Use this when reading files back over SMB slows down imports. The camera still s
 
 ## 1. Prepare the service
 
-Use a private LAN address on a Docker host such as TrueNAS SCALE. Do not forward the service port to the internet. Mount only the media folders you want checked. The service account must be able to read those folders. Do not change existing media permissions to make the container run.
+Build and install the Windows app from this branch using the [installation steps](../README.md#how-to-install). On TrueNAS, configure Apps storage first. Use a private LAN address on a Docker host such as TrueNAS SCALE. Do not forward the service port to the internet. Mount only the media folders you want checked. The service account must be able to read those folders. Do not change existing media permissions to make the container run.
 
 In a dedicated private configuration directory outside your SMB shares, place [server.py](server.py). Run the following on the server in that directory, substituting its LAN address. Use a trusted terminal. The last two commands display the certificate fingerprint and a secret to transfer to Windows once.
 
@@ -19,7 +19,14 @@ printf '%s\n' "$token"
 unset token
 ```
 
-Allow the chosen container UID to read the private directory and its files. Protect the private key and never commit configuration secrets. On TrueNAS, create a custom YAML app using the example below. Replace the address, UID, GID and host paths. Each path below `/media` must match its relative path under the Windows share root, including case. Add individual review folders if desired.
+Allow the chosen container UID to read the private directory and its files. Protect the private key and never commit configuration secrets. For a new POSIX directory, for example, run `chown 1000:1000 server.py server.key server.crt token.sha256` as an administrator after replacing the example UID and GID. The directory also needs read and traverse access for this account.
+
+## 2. Install the TrueNAS container
+
+1. In [TrueNAS 25.10](https://www.truenas.com/docs/scale/25.10/scaleuireference/apps/), open **Apps → Discover Apps**. Open the three-dot menu next to **Custom App** and select **Install via YAML**.
+2. Name the app `camera-checksum` and paste the Compose example below. Replace the documentation address `192.0.2.10`, UID, GID and host paths. Create all host folders first. The configuration folder must contain all four files from step 1.
+3. Match the paths under `/media` to the folders under your Windows UNC root, including case. For example, if `\\NAS\Photos` maps to `/mnt/pool/photos`, then `\\NAS\Photos\RAW` must map to `/media/RAW`. Omit any unused mount lines.
+4. Save and wait for **Running**. Check the container logs if it exits. A missing certificate or permission error usually means the configuration path or UID needs correcting.
 
 ```yaml
 services:
@@ -37,9 +44,11 @@ services:
       - /mnt/pool/photos/JPEG:/media/JPEG:ro
       - /mnt/pool/photos/RAW:/media/RAW:ro
       - /mnt/pool/photos/VIDEO:/media/VIDEO:ro
+      - "/mnt/pool/photos/REVIEW/Missing Metadata:/media/REVIEW/Missing Metadata:ro"
+      - "/mnt/pool/photos/REVIEW/Unknown File Types:/media/REVIEW/Unknown File Types:ro"
 ```
 
-## 2. Connect Windows
+## 3. Connect Windows
 
 Run the following in PowerShell as the Windows user who runs the importer. Replace the first two values with the matching UNC root and service URL. Paste only the SHA-256 fingerprint bytes, with or without colons. The token is encrypted for your Windows account using DPAPI.
 
@@ -56,7 +65,7 @@ ConvertFrom-SecureString $secret | Set-Content "$dir\nas-token.dpapi" -Encoding 
 
 The mapping applies to files under that UNC root across profiles. Other destinations use Windows. To disable the service for new imports, rename `nas.txt` to `nas.disabled`. Update the pinned fingerprint whenever replacing the server certificate. Rotate the token if exposed.
 
-## 3. Test without a camera
+## 4. Test without a camera
 
 After a successful import with every destination under the mapped root, run `.\CheckNas.exe` in the build or install directory. It checks every unique destination against the last reconciliation report, with no SMB content fallback. It never imports, deletes or formats anything.
 
