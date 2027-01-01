@@ -90,6 +90,7 @@ class Dashboard:Form {
  static Button ButtonOf(string s,Action act){
  var b=new Button{Text=s,FlatStyle=FlatStyle.Flat,ForeColor=Color.White,BackColor=Teal,AutoSize=true,Padding=new Padding(10,3,10,3),Cursor=Cursors.Hand};b.FlatAppearance.BorderSize=0;b.Click+=(o,e)=>act();return b;}
  public Dashboard(){
+ Icon=new Icon(typeof(Dashboard),"Camera.ico");
  Text="Camera Import Manager";AutoScaleMode=AutoScaleMode.Dpi;Font=new Font("Segoe UI",10);BackColor=Paper;
  StartPosition=FormStartPosition.CenterScreen;Size=new Size(1140,770);MinimumSize=new Size(900,650);
  var pane=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=11,Padding=new Padding(24,14,24,14)};
@@ -134,12 +135,13 @@ class Dashboard:Form {
  format.Enabled=false;tools.Controls.Add(format);
  tools.Controls.Add(ButtonOf("Minimise to tray",()=>Hide()));
  pane.Controls.Add(tools);footer=Box("",9);pane.Controls.Add(footer);SetProfile(active);
- tray=new NotifyIcon{Text=Text,Visible=true,Icon=SystemIcons.Application};
+ var smallIcon=new Icon(Icon,SystemInformation.SmallIconSize);
+ tray=new NotifyIcon{Text=Text,Icon=smallIcon,Visible=true};
  tray.DoubleClick+=(o,e)=>Reveal();var menu=new ContextMenuStrip();
  menu.Items.Add("Show dashboard",null,(o,e)=>Reveal());menu.Items.Add("Exit importer",null,(o,e)=>Close());tray.ContextMenuStrip=menu;
  FormClosing+=(o,e)=>{
   if(formatting&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;return;}
-  exit=true;tray.Visible=false;tray.Dispose();
+  exit=true;tray.Visible=false;tray.Dispose();smallIcon.Dispose();
  };
  Shown+=(o,e)=>{
  if(!File.Exists(Profile.FilePath)){
