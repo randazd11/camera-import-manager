@@ -17,7 +17,7 @@ class Dashboard:Form {
  readonly int[] totals=new int[4],stored=new int[4],verified=new int[4];
  void UpdateCounts(int i){
  titles[i].Text=(i==3?"OTHER":kinds[i])+"    "+verified[i]+" / "+totals[i];
- counts[i].Text=stored[i]+" processed  ·  "+verified[i]+" verified";
+ counts[i].Text=stored[i]+" staged  ·  "+verified[i]+" verified";
  meters[i].Value=totals[i]==0?0:verified[i]*100/totals[i];
  }
  void ResetCounts(){
@@ -26,6 +26,7 @@ class Dashboard:Form {
  ProgressBar bar=new ProgressBar();
  ListView grid=new ListView();
  Dictionary<string,ListViewItem> rows=new Dictionary<string,ListViewItem>();
+ Button guide;
  NotifyIcon tray;
  volatile bool exit,retry;
  long tick;
@@ -38,7 +39,7 @@ class Dashboard:Form {
  if(exit||last==0||DateTime.UtcNow.Ticks-last<TimeSpan.TicksPerSecond*120)continue;
  if(Interlocked.CompareExchange(ref usbProgress,0,last)!=last)continue;
  // A blocked WPD call can outlive Cancel. Isolate recovery to this app,
- // only while waiting for USB. No storage write is active in this state.
+ // only while waiting for USB. Partial writes are retried from the SSD checkpoint.
  try{
  File.WriteAllText(Path.Combine(statePath,"current.txt"),"USB timeout. Restarting the camera connection.");
  Process.Start(Application.ExecutablePath,"/recover");
@@ -52,7 +53,7 @@ class Dashboard:Form {
  var b=new Button{Text=s,FlatStyle=FlatStyle.Flat,ForeColor=Color.White,BackColor=Teal,AutoSize=true,Padding=new Padding(10,3,10,3),Cursor=Cursors.Hand};b.FlatAppearance.BorderSize=0;b.Click+=(o,e)=>act();return b;}
  public Dashboard(){
  Text="X-T6 Import Manager";AutoScaleMode=AutoScaleMode.Dpi;Font=new Font("Segoe UI",10);BackColor=Paper;
- StartPosition=FormStartPosition.CenterScreen;Size=new Size(1080,760);MinimumSize=new Size(820,620);
+ StartPosition=FormStartPosition.CenterScreen;Size=new Size(1140,770);MinimumSize=new Size(900,650);
  var pane=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=11,Padding=new Padding(24,14,24,14)};
  pane.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
  foreach(int h in new[]{50,46,41,12,32,80,32,0,48,50,24})pane.RowStyles.Add(h==0?new RowStyle(SizeType.Percent,100):new RowStyle(SizeType.Absolute,h));
@@ -86,6 +87,7 @@ class Dashboard:Form {
  var tools=new FlowLayoutPanel{Dock=DockStyle.Fill};
  tools.Controls.Add(ButtonOf("Open destination",()=>{try{Process.Start("explorer.exe",Import.Share);}catch(Exception ex){MessageBox.Show(ex.Message);}}));
  tools.Controls.Add(ButtonOf("Rescan when idle",()=>retry=true));
+ guide=ButtonOf("Format on camera…",FormatGuide);guide.Enabled=false;tools.Controls.Add(guide);
  tools.Controls.Add(ButtonOf("Minimise to tray",()=>Hide()));
  pane.Controls.Add(tools);pane.Controls.Add(Box(Import.Share,9));
  tray=new NotifyIcon{Text=Text,Visible=true,Icon=SystemIcons.Application};
@@ -100,12 +102,12 @@ class Dashboard:Form {
  void Progress(string p,string msg,int value){
  if(p!="Camera read stalled")
  Interlocked.Exchange(ref usbProgress,p=="Scanning cards"||p=="Reconciling"||p=="Opening camera file"||p=="Reading camera"?DateTime.UtcNow.Ticks:0);
- if((p=="Reading camera"||p=="Verifying storage")&&value>0&&DateTime.UtcNow.Ticks-tick<2000000)return;
+ if((p=="Reading camera"||p=="Checking SSD")&&DateTime.UtcNow.Ticks-tick<2000000)return;
  tick=DateTime.UtcNow.Ticks;
- if(p=="Opening camera file"||p=="Camera read stalled"||tick-lastWrite>20000000||p=="USB files verified"||p=="Verification incomplete"||p=="Import interrupted"){
+ if(p=="Camera finished"||p=="storage verification"||p=="Opening camera file"||p=="Camera read stalled"||tick-lastWrite>20000000||p=="USB files verified"||p=="Verification incomplete"||p=="Import interrupted"){
  lastWrite=tick;try{Directory.CreateDirectory(statePath);File.WriteAllText(Path.Combine(statePath,"current.txt"),p+" "+value+"% "+msg);}catch(IOException){} }
  bool transfer=p=="Opening camera file"||p=="Reading camera"||p=="Copying to storage";
- string title=transfer?"1 of 3    Importing camera files":p=="Verifying storage"?"2 of 3    Verifying unique bytes on storage":p=="Reconciling"?"3 of 3    Checking both card inventories":p;
+ string title=transfer?"Camera to SSD":p=="Verifying storage"?"2 of 3    Verifying unique bytes on storage":p=="Reconciling"?"Checking both card inventories":p;
  UI(()=>{phase.Text=title+(value<0?"":"    "+value+"%");detail.Text=transfer?p+"   ·   "+msg:msg;bar.Style=value<0?ProgressBarStyle.Marquee:ProgressBarStyle.Continuous;bar.Value=Math.Min(100,Math.Max(0,value));});
  }
 
@@ -115,8 +117,9 @@ class Dashboard:Form {
  void UpdateRow(Entry e,string status,string path){
  UI(()=>{ListViewItem l;
  int idx=Array.IndexOf(kinds,Stamp.Kind(e.Name));
- if(status=="Copied"||status=="Pending verification"||status=="Already stored")stored[idx]++;
+ if(status=="On SSD")stored[idx]++;
  if(status.StartsWith("Verified"))verified[idx]++;
+ if(status=="Mismatch"&&rows.TryGetValue(e.Identity,out l)&&l.SubItems[3].Text.StartsWith("Verified"))verified[idx]--;
  UpdateCounts(idx);
  if(!rows.TryGetValue(e.Identity,out l)){
  l=new ListViewItem(new[]{e.Slot,e.Name,(e.Size/1048576.0).ToString("0.0")+" MB","",""});rows[e.Identity]=l;grid.Items.Add(l);}
@@ -125,43 +128,91 @@ class Dashboard:Form {
  l.ForeColor=status.StartsWith("Verified")?Teal:status=="Blocked"||status=="Mismatch"?Color.Firebrick:Ink;
  if(status=="Reading")l.EnsureVisible();});
  }
+ void ShowFiles(List<Entry> files){
+  UI(()=>{
+   one.Text=Card(files,"Slot 1");two.Text=Card(files,"Slot 2");
+   ResetCounts();foreach(var file in files)totals[Array.IndexOf(kinds,Stamp.Kind(file.Name))]++;
+   for(int i=0;i<4;i++)UpdateCounts(i);
+   grid.BeginUpdate();
+  });
+  foreach(var e in files)UpdateRow(e,"Queued","");
+  UI(()=>grid.EndUpdate());
+ }
+ void FormatGuide(){
+  if(!guide.Enabled)return;
+  MessageBox.Show(this,
+   "All USB-visible files from this import matched storage. The X-T6 exposes both slots as one USB store. Windows cannot confirm hidden contents or safely target each card.\n\n"+
+   "Keep any card with new, protected or unverified files. Check the cards and confirm you have everything before erasing. Formatting removes all files, including protected pictures.\n\n"+
+   "To format on the X-T6, disconnect USB and open MENU/OK → Setup → User Setting → Format. Select the intended slot and confirm on the camera. Repeat only for a second card you have checked.\n\n"+
+   "This window does not erase anything.","Format on camera",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+ }
  void ProcessCamera(string id){
- using(var c=new Camera(id)){
- var job=new Import{Device=id};
- c.Stalled=()=>Progress("Camera read stalled","Turn the X-T6 off, reconnect it and turn it on. Import will resume.",0);
- bool initial=true;
- job.Inventory=()=>{
- var files=new List<Entry>();foreach(var x in c.Scan()){files.Add(x);if(files.Count%50==0)Progress(initial?"Scanning cards":"Reconciling",files.Count+" entries",-1);}
- if(initial){UI(()=>{one.Text=Card(files,"Slot 1");two.Text=Card(files,"Slot 2");
- ResetCounts();foreach(var file in files)totals[Array.IndexOf(kinds,Stamp.Kind(file.Name))]++;
- for(int i=0;i<4;i++)UpdateCounts(i);
- summary.Text=files.Count+" camera entries   ·   Verified counts include matching files from both slots";
- grid.BeginUpdate();});foreach(var e in files)UpdateRow(e,"Queued","");UI(()=>grid.EndUpdate());initial=false;}
- return files;};
- job.Status=Progress;job.Row=UpdateRow;job.Read=c.Read;
- job.Check=()=>{if(exit)throw new OperationCanceledException();};
- job.Run();
- // X-T6 WPD exposes one logical store. Its listing cannot prove physical card coverage.
- UI(()=>{warning.Text="Formatting locked   /   USB cannot establish full card coverage. Keep both cards intact.";
- tray.ShowBalloonTip(5000,Text,job.Verified+" files verified. Card coverage unconfirmed. Keep both cards.",ToolTipIcon.Warning);});
- }}
+  var job=new Import{Device=id??""};
+  bool restored=File.Exists(job.ReadyFile);
+  Camera camera=null;
+  try{
+   if(!restored){
+    camera=new Camera(id);
+    camera.Stalled=()=>Progress("Camera read stalled","Reconnect the X-T6. Import will resume.",0);
+    bool initial=true;
+    job.Inventory=()=>{
+     var files=new List<Entry>();
+     foreach(var x in camera.Scan()){
+      files.Add(x);
+      if(files.Count%50==0)Progress(initial?"Scanning cards":"Reconciling",files.Count+" entries",-1);
+     }
+     initial=false;return files;
+    };
+    job.Read=camera.Read;
+   }
+   job.ShowFiles=ShowFiles;
+   job.Status=Progress;job.Row=UpdateRow;
+   job.Check=()=>{if(exit)throw new OperationCanceledException();};
+   int ready=0;
+   long lastUpdate=0;
+   job.Network=(sent,verifiedCount,total,bytes,all)=>{
+    long now=DateTime.UtcNow.Ticks;
+    if(now-lastUpdate<2000000&&bytes!=all&&verifiedCount<total)return;
+    lastUpdate=now;
+    string text="storage   "+sent+" uploaded or matched    ·    "+verifiedCount+" verified    ·    "+total+" unique found    ·    "+(bytes/1e9).ToString("0.00")+" GB checked";
+    UI(()=>{summary.Text=text;if(Interlocked.CompareExchange(ref ready,0,0)==1&&all>0){bar.Style=ProgressBarStyle.Continuous;bar.Value=(int)Math.Min(99,100*bytes/all);}});
+   };
+   job.CameraReady=()=>{
+    if(camera!=null){camera.Dispose();camera=null;}
+    Interlocked.Exchange(ref ready,1);
+    UI(()=>{
+     warning.Text=restored?"Resuming from the SSD. Keep the original cards intact.":"Camera finished. Switch it off and disconnect. Keep the cards intact.";
+     if(!restored)tray.ShowBalloonTip(5000,Text,"SSD copies verified. You can switch off and unplug the X-T6. Keep the cards.",ToolTipIcon.Info);
+    });
+    Progress("storage verification","Checking unique files against their source checksums",job.PercentChecked);
+   };
+   job.Run();
+   UI(()=>{
+    guide.Enabled=job.Complete;
+    warning.Text=job.Complete?"All USB files matched. Windows cannot confirm hidden files. Check both cards before formatting.":"Verification incomplete. Keep both cards intact.";
+    tray.ShowBalloonTip(5000,Text,job.Verified+" entries verified. "+warning.Text,job.Complete?ToolTipIcon.Info:ToolTipIcon.Warning);
+   });
+  }finally{if(camera!=null)camera.Dispose();}
+ }
  void Watch(){
  new Thread(WatchUsb){IsBackground=true}.Start();
  string last=null;bool done=false;DateTime next=DateTime.MinValue;
  Progress("Waiting for X-T6","Connect your camera in USB CARD READER mode.",0);
  while(!exit){
  try{
- string id=Camera.Find();
- if(id==null){
- if(last!=null||retry){Progress("Waiting for X-T6","Reconnect the camera to scan both slots again.",0);
+ bool cached=File.Exists(Path.Combine(statePath,"ready.tsv"));
+ string id=cached?null:Camera.Find();
+ if(id==null&&!cached){
+ if((last!=null&&!done)||retry){Progress("Waiting for X-T6","Reconnect the camera to scan both slots again.",0);
  UI(()=>warning.Text="Camera disconnected. Formatting locked.");}
  last=null;done=false;retry=false;
  }else if(id!=last||retry||(!done&&DateTime.UtcNow>=next)){
- bool open=id!=last||retry;last=id;done=false;retry=false;
- UI(()=>{if(open)Reveal();grid.Items.Clear();rows.Clear();ResetCounts();one.Text="Slot 1    Scanning";two.Text="Slot 2    Scanning";
+ bool open=id!=last||retry||cached;last=id;done=false;retry=false;
+ UI(()=>{guide.Enabled=false;if(open)Reveal();grid.Items.Clear();rows.Clear();ResetCounts();one.Text="Slot 1    Scanning";two.Text="Slot 2    Scanning";
  summary.Text="Checking camera";warning.Text="Formatting locked   /   Keep the camera connected.";});
- Progress("Scanning cards","Reading X-T6 via USB",-1);
+ if(cached)Progress("Restoring SSD queue","Rechecking local copies",-1);else Progress("Scanning cards","Reading X-T6 via USB",-1);
  ProcessCamera(id);done=true;
+ if(cached)last=Camera.Find();
  }
  }catch(Exception e){
  if(exit)return;

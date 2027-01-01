@@ -68,114 +68,239 @@ class Import {
  string path=Physical(kind,proposed+ext);if(!File.Exists(path))return path;
  }throw new IOException("Name collision limit.");
  }
- class Saved{public Entry Item;public string Path,Hash;public bool Duplicate;}
+ sealed class Copy {
+  public Entry Item;
+  public readonly List<Entry> Matches=new List<Entry>();
+  public string Hash,Local,Path;
+  public bool Existing,Verified;
+  public DateTime VerifiedTime;
+ }
+ public Action CameraReady=()=>{};
+ public Action<List<Entry>> ShowFiles=files=>{};
+ public Action<int,int,int,long,long> Network=(sent,checkedCount,unique,bytes,all)=>{};
+ public bool Complete;
+ public string ReadyFile {get{return Path.Combine(State,"ready.tsv");}}
+ string Stage {get{return Path.Combine(State,"Staging");}}
+ string CacheFile(string hash){return Path.Combine(Stage,hash+".media");}
+ readonly object metrics=new object();
+ int sent,checkedCount,unique;
+ long checkedBytes,uniqueBytes;
+ public int PercentChecked {get{lock(metrics)return (int)Math.Min(99,100*checkedBytes/Math.Max(1,uniqueBytes));}}
+ void Count(int add,int uploads,int checks,long read,long total){
+  lock(metrics){
+   sent+=uploads;checkedCount+=checks;unique+=add;checkedBytes+=read;uniqueBytes+=total;
+   Network(sent,checkedCount,unique,checkedBytes,uniqueBytes);
+  }
+ }
+ static void WriteAtomic(string file,IEnumerable<string> lines){
+  string tmp=file+".new";
+  using(var stream=new FileStream(tmp,FileMode.Create,FileAccess.Write,FileShare.None))
+  using(var writer=new StreamWriter(stream,new UTF8Encoding(false))){
+   foreach(string line in lines)writer.WriteLine(line);
+   writer.Flush();stream.Flush(true);
+  }
+  if(File.Exists(file))File.Replace(tmp,file,null);else File.Move(tmp,file);
+ }
+ static string Encode(string value){return Convert.ToBase64String(Encoding.UTF8.GetBytes(value??""));}
+ static string Decode(string value){return Encoding.UTF8.GetString(Convert.FromBase64String(value));}
+ static string Record(Entry e,string hash){
+  return string.Join("\t",Encode(e.Id),Encode(e.Path),Encode(e.Slot),Encode(e.Name),e.Size.ToString(),hash);
+ }
+ static bool IsHash(string s){return s.Length==64&&s.All(c=>Uri.IsHexDigit(c));}
+ List<Entry> Resume(Dictionary<string,string> local){
+  var list=new List<Entry>();var lines=File.ReadAllLines(ReadyFile);
+  if(lines.Length<2||lines[0]!=Token(string.Join("\n",lines.Skip(1))))throw new IOException("Damaged SSD inventory. Keep the cards and staging folder.");
+  foreach(var line in lines.Skip(1)){
+   var p=line.Split('\t');
+   if(p.Length!=6||!IsHash(p[5]))throw new IOException("Invalid SSD checkpoint.");
+   var e=new Entry{Id=Decode(p[0]),Path=Decode(p[1]),Slot=Decode(p[2]),Name=Decode(p[3]),Size=long.Parse(p[4])};
+   local.Add(Token(e.Identity),p[5]);list.Add(e);
+  }
+  return list;
+ }
+ string StageFile(Entry e,string file){
+  string hash;long count=0;
+  if(new DriveInfo(Path.GetPathRoot(State)).AvailableFreeSpace<e.Size+536870912L)
+   throw new IOException("Not enough local disk space. Keep both cards and free space on the PC.");
+  using(var output=new FileStream(file,FileMode.Create,FileAccess.Write,FileShare.None,1048576))
+  using(var sha=new SHA256CryptoServiceProvider()){
+   Read(e,(buffer,n)=>{
+    Check();count+=n;
+    if(count>e.Size)throw new IOException("Source exceeded its reported size.");
+    output.Write(buffer,0,n);sha.TransformBlock(buffer,0,n,null,0);Done+=n;
+    Status("Reading camera",e.Name+"    "+(Done/1e9).ToString("0.00")+" / "+(Total/1e9).ToString("0.00")+" GB",(int)(Done*100/Total));
+   });
+   output.Flush(true);
+   if(count!=e.Size)throw new IOException("Incomplete read of "+e.Name);
+   sha.TransformFinalBlock(new byte[0],0,0);hash=Hex(sha.Hash);
+  }
+  var dest=CacheFile(hash);
+  if(File.Exists(dest)){
+   if(new FileInfo(dest).Length==count&&Digest(dest)==hash)File.Delete(file);
+   else File.Replace(file,dest,null);
+  }else File.Move(file,dest);
+  return hash;
+ }
+ void Upload(Copy c){
+  string path;var item=c.Item;
+  bool existing=hashes.TryGetValue(c.Hash,out path)&&File.Exists(path)&&new FileInfo(path).Length==item.Size;
+  if(!existing){
+   string temp=Path.Combine(Root,".xt6-"+c.Hash+".partial");
+   if(File.Exists(temp)&&(new FileInfo(temp).Length!=item.Size||Digest(temp)!=c.Hash))
+    temp=Path.Combine(Root,".xt6-"+Guid.NewGuid().ToString("N")+".partial");
+   if(!File.Exists(temp)){
+    using(var input=File.OpenRead(c.Local))
+    using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None,1048576)){
+     var b=new byte[1048576];int n;
+     while((n=input.Read(b,0,b.Length))>0){Check();output.Write(b,0,n);}
+     output.Flush(true);
+    }
+   }
+   path=Target(item,c.Local);
+   File.Move(temp,path);
+   hashes[c.Hash]=path;
+  }
+  c.Path=path;c.Existing=existing;
+  if(!path.StartsWith(Path.Combine(Root,"REVIEW")+@"\",StringComparison.OrdinalIgnoreCase)&&Stamp.Kind(item.Name)!="VIDEO")
+   pairs[Pair(item)]=Path.GetFileNameWithoutExtension(path);
+  Row(item,existing?"Already stored":"Copied",path);
+  Count(0,1,0,0,0);
+ }
+ void Verify(Copy c){
+  var info=new FileInfo(c.Path);
+  string actual=Digest(c.Path,n=>{Check();Count(0,0,0,n,0);});
+  c.VerifiedTime=info.LastWriteTimeUtc;
+  lock(c){
+   c.Verified=info.Length==c.Item.Size&&actual==c.Hash;
+   if(c.Verified){
+    Count(0,0,1,0,0);Row(c.Item,"Verified",c.Path);
+    foreach(var other in c.Matches)Row(other,"Verified duplicate",c.Path);
+   }else Row(c.Item,"Mismatch",c.Path);
+  }
+ }
  public void Run(){
- Directory.CreateDirectory(State);
- var list=Inventory();
- if(list.Count==0)throw new IOException("No files reported. Card coverage unconfirmed.");
- Total=list.Sum(e=>Math.Max(0L,e.Size));Status("Checking storage",list.Count+" files on camera",-1);
- Index();var saved=new List<Saved>();
- var expected=new HashSet<string>(list.Select(x=>x.Identity));
- if(expected.Count!=list.Count)throw new IOException("Ambiguous camera inventory.");
- string session=Token(Device+"\n"+string.Join("\n",expected.OrderBy(s=>s,StringComparer.Ordinal)));
- string journal=Path.Combine(State,"active.tsv"),report=Path.Combine(State,"reconciliation.tsv");
- var completed=new Dictionary<string,string>();
- if(Device!=""&&File.Exists(journal)){
- foreach(string line in File.ReadLines(journal)){
- var cols=line.Split('\t');
- if(cols.Length==3&&cols[0]==session&&cols[2].Length==64)completed[cols[1]]=cols[2];
- }}
- if(completed.Count==0)File.WriteAllText(journal,"");
- File.WriteAllText(report,"Source\tBytes\tSHA256\tDestination\tResult\n");
- File.WriteAllLines(Path.Combine(State,"inventory.tsv"),list.Select(e=>e.Path+"\t"+e.Size));
- Clock.Start();
- string staging=Path.Combine(State,"transfer.partial");
- if(File.Exists(staging))File.Delete(staging);
- string pending=Path.Combine(State,"pending.txt");
- string failed=File.Exists(pending)?File.ReadAllText(pending):"";
- foreach(var item in list.OrderBy(x=>completed.ContainsKey(Token(x.Identity))?-1:Pair(x)==failed?1:0).ThenBy(x=>x.Path,StringComparer.OrdinalIgnoreCase)){
- Check();Row(item,"Reading","");
- if(item.Size<=0){Errors++;Row(item,"Blocked","Missing size or empty source");continue;}
- long count=0;string hash,prior;
- string sourceKey=Token(item.Identity);
- if(completed.TryGetValue(sourceKey,out hash)&&hashes.TryGetValue(hash,out prior)&&File.Exists(prior)&&new FileInfo(prior).Length==item.Size){
- Done+=item.Size;
- pairs[Pair(item)]=Path.GetFileNameWithoutExtension(prior);
- if(prior.StartsWith(Path.Combine(Root,"REVIEW")+@"\",StringComparison.OrdinalIgnoreCase))Reviews++;
- saved.Add(new Saved{Item=item,Path=prior,Hash=hash});
- Row(item,"Pending verification",prior);continue;}
- File.WriteAllText(pending,Pair(item));
- Status("Opening camera file",item.Name,(int)(Done*100/Total));
- try{
- using(var f=new FileStream(staging,FileMode.CreateNew,FileAccess.Write,FileShare.None,262144))
- using(var sha=new SHA256CryptoServiceProvider()){
- Read(item,(buf,n)=>{Check();count+=n;if(count>item.Size)throw new IOException("Source exceeded reported size");
- f.Write(buf,0,n);sha.TransformBlock(buf,0,n,null,0);Done+=n;
- Status("Reading camera",item.Name+"   ·   "+(Done/1048576.0/Math.Max(.1,Clock.Elapsed.TotalSeconds)).ToString("0.0")+" MB/s",(int)(Done*100/Math.Max(1,Total)));});
- sha.TransformFinalBlock(new byte[0],0,0);hash=Hex(sha.Hash);}
- if(count!=item.Size){Row(item,"Blocked","Incomplete source stream");throw new IOException("Incomplete camera stream. Reconnecting.");}
- File.Delete(pending);
- string path;bool dup=hashes.TryGetValue(hash,out path)&&File.Exists(path)&&new FileInfo(path).Length==count;
- // Reopen and verify every matched destination during reconciliation.
- if(!dup){
- Status("Copying to storage",item.Name,(int)(Done*100/Total));
- string temp=Path.Combine(Root,".xt6-"+hash+".partial");
- if(File.Exists(temp)){
- if(new FileInfo(temp).Length!=count||Digest(temp)!=hash)temp=Path.Combine(Root,".xt6-"+Guid.NewGuid().ToString("N")+".partial");}
- if(!File.Exists(temp)){
- using(var input=File.OpenRead(staging))using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None,262144)){
- input.CopyTo(output,262144);output.Flush(true);}}
- path=Target(item,staging);
- File.Move(temp,path);hashes[hash]=path;
- }else Duplicates++;
- if(path.StartsWith(Path.Combine(Root,"REVIEW")+@"\",StringComparison.OrdinalIgnoreCase))Reviews++;
- else if(Stamp.Kind(item.Name)!="VIDEO")pairs[Pair(item)]=Path.GetFileNameWithoutExtension(path);
- saved.Add(new Saved{Item=item,Path=path,Hash=hash,Duplicate=dup});
- cache[Key(new FileInfo(path))]=hash;
- File.AppendAllText(journal,session+"\t"+sourceKey+"\t"+hash+"\n");
- if(saved.Count%20==0)Save();
- Row(item,dup?"Already stored":"Copied",path);
- }finally{if(File.Exists(staging))File.Delete(staging);}
+  Directory.CreateDirectory(State);Directory.CreateDirectory(Stage);
+  var local=new Dictionary<string,string>();
+  bool resume=File.Exists(ReadyFile);
+  var list=resume?Resume(local):Inventory();
+  if(list.Count==0)throw new IOException("Empty inventory. Keep both cards.");
+  ShowFiles(list);
+  Total=list.Sum(e=>Math.Max(0L,e.Size));
+  var expected=new HashSet<string>(list.Select(e=>e.Identity));
+  if(expected.Count!=list.Count||list.Select(e=>e.Path).Distinct().Count()!=list.Count)
+   throw new IOException("Ambiguous camera inventory.");
+  string session=Token(Device+"\n"+string.Join("\n",expected.OrderBy(s=>s,StringComparer.Ordinal)));
+  string journal=Path.Combine(State,"staging.tsv"),report=Path.Combine(State,"reconciliation.tsv");
+  if(!resume&&Device!=""&&File.Exists(journal)){
+   foreach(string line in File.ReadLines(journal)){
+    var cols=line.Split('\t');
+    if(cols.Length==3&&cols[0]==session&&IsHash(cols[2]))local[cols[1]]=cols[2];
+   }
+  }
+  if(!resume&&local.Count==0)WriteAtomic(journal,new string[0]);
+  WriteAtomic(Path.Combine(State,"inventory.tsv"),list.Select(e=>e.Path+"\t"+e.Size));
+  WriteAtomic(report,new[]{"Source\tBytes\tSHA256\tDestination\tResult"});
+  string pending=Path.Combine(State,"pending.txt");
+  string failed=File.Exists(pending)?File.ReadAllText(pending):"";
+  var jobs=new Dictionary<string,Copy>();
+  var records=new List<KeyValuePair<Entry,Copy>>();
+  var upload=new System.Collections.Concurrent.BlockingCollection<Copy>();
+  var verify=new System.Collections.Concurrent.BlockingCollection<Copy>();
+  Exception uploadError=null,verifyError=null;
+  var uploader=new System.Threading.Thread(()=>{
+   try{
+    Index();
+    foreach(var c in upload.GetConsumingEnumerable()){
+     Check();Upload(c);verify.Add(c);
+    }
+   }catch(Exception ex){uploadError=ex;}finally{verify.CompleteAdding();}
+  }){IsBackground=true};
+  var verifier=new System.Threading.Thread(()=>{
+   try{foreach(var c in verify.GetConsumingEnumerable()){Check();Verify(c);}}
+   catch(Exception ex){verifyError=ex;}
+  }){IsBackground=true};
+  uploader.Start();verifier.Start();
+  try{
+   foreach(var item in list.OrderBy(x=>Pair(x)==failed?1:0).ThenBy(x=>x.Path,StringComparer.OrdinalIgnoreCase)){
+    Check();
+    if(item.Size<=0){Errors++;Row(item,"Blocked","Empty or unknown size");continue;}
+    string key=Token(item.Identity),hash;
+    if(local.TryGetValue(key,out hash)&&File.Exists(CacheFile(hash))&&new FileInfo(CacheFile(hash)).Length==item.Size&&Digest(CacheFile(hash))==hash){
+     Done+=item.Size;
+    }else{
+     if(resume)throw new IOException("Missing or damaged SSD file. Keep the cards. "+item.Name);
+     File.WriteAllText(pending,Pair(item));
+     Row(item,"Reading","");
+     Status("Opening camera file",item.Name,(int)(100*Done/Total));
+     hash=StageFile(item,Path.Combine(Stage,"transfer.partial"));
+     File.Delete(pending);local[key]=hash;
+     File.AppendAllText(journal,session+"\t"+key+"\t"+hash+"\n");
+    }
+    Row(item,"On SSD","");
+    Copy copy;
+    if(!jobs.TryGetValue(hash,out copy)){
+     copy=new Copy{Item=item,Hash=hash,Local=CacheFile(hash)};
+     jobs.Add(hash,copy);Count(1,0,0,0,item.Size);upload.Add(copy);
+    }else{
+     Duplicates++;
+     lock(copy){
+      copy.Matches.Add(item);
+      if(copy.Verified)Row(item,"Verified duplicate",copy.Path);
+     }
+    }
+    records.Add(new KeyValuePair<Entry,Copy>(item,copy));
+   }
+   upload.CompleteAdding();
+   if(!resume){
+    Status("Reconciling","Rescanning both slots before releasing the camera",-1);
+    var after=Inventory();
+    Stable=after.Count==list.Count&&expected.SetEquals(after.Select(e=>e.Identity));
+    WriteAtomic(Path.Combine(State,"after.tsv"),after.Select(e=>e.Path+"\t"+e.Size));
+    if(!Stable||!list.Any(e=>e.Slot=="Slot 1"||e.Slot=="1")||!list.Any(e=>e.Slot=="Slot 2"||e.Slot=="2"))Errors++;
+    if(Errors==0){
+     Status("Checking SSD","Validating local copies before disconnect",0);
+     long checkedLocal=0;
+     foreach(var copy in jobs.Values){
+      if(Digest(copy.Local,n=>{Check();checkedLocal+=n;Status("Checking SSD",copy.Item.Name,(int)(100*checkedLocal/uniqueBytes));})!=copy.Hash)
+       throw new IOException("SSD readback failed for "+copy.Item.Name);
+     }
+     var lines=records.Select(r=>Record(r.Key,r.Value.Hash)).ToArray();
+     WriteAtomic(ReadyFile,new[]{Token(string.Join("\n",lines))}.Concat(lines));
+    }
+   }else Stable=true;
+   if(Errors==0){
+    Status("Camera finished","SSD verified. Closing the camera connection.",100);
+    CameraReady();
+   }else Status("Inventory incomplete","Keep both cards. Reviewing accessible files.",-1);
+  }finally{
+   if(!Stable)Status("Waiting for camera","Finishing transfers already queued",-1);
+   upload.CompleteAdding();uploader.Join();verifier.Join();
+   upload.Dispose();verify.Dispose();
+  }
+  if(uploadError!=null||verifyError!=null)throw new IOException("storage transfer paused. "+(uploadError??verifyError).Message);
+  var linesOut=new List<string>{"Source\tBytes\tSHA256\tDestination\tResult"};
+  foreach(var c in jobs.Values){
+   var info=new FileInfo(c.Path);
+   if(!info.Exists||info.Length!=c.Item.Size||info.LastWriteTimeUtc!=c.VerifiedTime)c.Verified=false;
+   if(c.Verified)cache[Key(info)]=c.Hash;
+   if(c.Existing)Existing++;
+  }
+  foreach(var record in records){
+   var item=record.Key;var copy=record.Value;
+   bool match=copy.Verified&&copy.Item.Size==item.Size;
+   linesOut.Add(item.Path+"\t"+item.Size+"\t"+copy.Hash+"\t"+copy.Path+"\t"+(match?"Verified":"Mismatch"));
+   if(!match){Errors++;Row(item,"Mismatch",copy.Path);continue;}
+   if(copy.Path.StartsWith(Path.Combine(Root,"REVIEW")+@"\",StringComparison.OrdinalIgnoreCase))Reviews++;
+   Verified++;Outcomes[item.Path]=copy.Path;
+  }
+  WriteAtomic(report,linesOut);Save();
+  Complete=Stable&&Errors==0&&Verified==list.Count&&checkedBytes==uniqueBytes&&checkedCount==unique;
+  if(Complete){
+   File.Delete(ReadyFile);File.Delete(journal);
+   foreach(var c in jobs.Values)File.Delete(c.Local);
+  }
+  Status(Complete?"USB files verified":"Verification incomplete",
+   Verified+" / "+list.Count+" USB entries   ·   "+unique+" unique   ·   "+Duplicates+" duplicates   ·   "+Reviews+" review   ·   "+Errors+" errors",Complete?100:-1);
  }
 
- var seen=new HashSet<string>(StringComparer.Ordinal);
- Duplicates=0;
- foreach(var file in saved){
- bool repeated=!seen.Add(file.Hash);
- if(repeated)Duplicates++;
- else if(file.Duplicate)Existing++;
- file.Duplicate=repeated;
- }
- var groups=saved.GroupBy(s=>s.Path,StringComparer.OrdinalIgnoreCase).ToList();
- long uniqueBytes=groups.Sum(g=>g.First().Item.Size),readBytes=0;
- int finished=0;
- Status("Verifying storage","Reading "+groups.Count+" unique files",0);
- foreach(var group in groups){
- Check();var info=new FileInfo(group.Key);
- string actual=Digest(group.Key,n=>{
- Check();readBytes+=n;
- Status("Verifying storage",finished+" / "+groups.Count+" unique files   ·   "+
- (readBytes/1e9).ToString("0.00")+" / "+(uniqueBytes/1e9).ToString("0.00")+" GB   ·   "+info.Name,
- (int)Math.Min(99,100L*readBytes/Math.Max(1,uniqueBytes)));
- });
- foreach(var f in group){
- bool match=info.Length==f.Item.Size&&actual==f.Hash;
- File.AppendAllText(report,f.Item.Path+"\t"+f.Item.Size+"\t"+f.Hash+"\t"+f.Path+"\t"+(match?"Verified":"Mismatch")+"\n");
- if(!match){Errors++;Row(f.Item,"Mismatch",f.Path);continue;}
- cache[Key(info)]=actual;Verified++;Outcomes[f.Item.Path]=f.Path;
- Row(f.Item,f.Duplicate?"Verified duplicate":"Verified",f.Path);
- }
- finished++;
- }
- Save();
- Status("Reconciling","Checking both slots again",-1);
- var after=Inventory();
- Stable=after.Count==list.Count&&expected.SetEquals(after.Select(x=>x.Identity));
- File.WriteAllLines(Path.Combine(State,"after.tsv"),after.Select(e=>e.Path+"\t"+e.Size));
- if(Stable&&Verified==list.Count&&Errors==0)File.Delete(journal);
- if(!Stable||!list.Any(e=>e.Slot=="Slot 1"||e.Slot=="1")||!list.Any(e=>e.Slot=="Slot 2"||e.Slot=="2"))Errors++;
- bool complete=Errors==0&&Verified==list.Count&&readBytes==uniqueBytes;
- Status(complete?"USB files verified":"Verification incomplete",
- Verified+" / "+list.Count+" USB files verified   ·   "+seen.Count+" unique   ·   "+Duplicates+" duplicates   ·   "+Reviews+" review   ·   "+Errors+" errors",complete?100:-1);
- }
 }

@@ -1,6 +1,6 @@
-# X-T6 Import Manager 1.0.2
+# X-T6 Import Manager 1.1.0
 
-The first stage tracks source bytes, including each card copy. The second tracks bytes read from unique destinations on storage. Matched entries on both cards are credited together. The last stage compares the USB inventory again. Only a successful final check displays overall completion. JPEG, RAW, video and other counters include every source entry. Prior imports count as existing copies, not additional duplicate exposures.
+The dashboard tracks camera bytes separately from storage verification. The app reads the camera into local storage while a second worker uploads unique files and a third reads back the final destinations. Matched entries on both cards share one verification. The numbers above each file type show verified entries out of total entries.
 
 For this Windows PC, using the signed-in account's existing access to
 `D:\Photos\X-T6`.
@@ -22,14 +22,14 @@ manifest below applies to the packaged release on storage.
 
 ## Import
 
-Use USB CARD READER mode and a data cable. Leave the camera powered on. The app scans both slots and uses one local temporary file at a time. Keep space for the largest single video on the PC. JPEG and RAF dates use EXIF DateTimeOriginal, MOV and MP4 use the stored QuickTime movie header creation time without PC time zone conversion. Check camera clock settings. Files lacking usable dates or a known type go to REVIEW.
+Use USB CARD READER mode and a data cable. Leave the camera powered on. The app scans both slots. Allow enough space on the PC for the entire shoot plus 512 MiB free. Staging uses %LOCALAPPDATA%\XT6Import\Staging. Files remain there until the entire import passes verification. When the app has rescanned both slots, verified the SSD copies and saved a recovery manifest, it closes the USB connection and tells you when you may switch off and disconnect. Keep the PC awake, the app running and the cards intact while storage finishes. If the network fails, the completed SSD queue can resume when the app restarts with no camera connected. Do not delete or modify the queue. JPEG and RAF dates use EXIF DateTimeOriginal, MOV and MP4 use the stored QuickTime movie header creation time without PC time zone conversion. Check camera clock settings. Files lacking usable dates or a known type go to REVIEW.
 
 The app compares checksums with the final NAS files and rescans USB inventory. Scanning both copies of backup media takes time. Network interruption may leave a .partial file on the share. Complete matching partials are reused. Incomplete partials are never counted as verified media. Do not remove files during a transfer.
 
-The X-T6 reported one External Memory store with two slot folders. The app cannot prove the camera exposes every card file. Formatting stays locked even when all USB-visible files match. The app never formats or deletes camera media. Do not treat the visible-file count as permission to erase either card.
+The X-T6 reported one External Memory store with two slot folders. The app cannot prove the camera exposes every card file. The Format on camera button opens instructions only after all USB entries pass verification. Confirm you have checked for any new or hidden files before using the camera menu. The camera itself requires confirmation separately for each slot. The app never formats or deletes camera media. Do not treat the visible-file count as permission to erase either card.
 
 If the camera stops returning data, power it off and reconnect. After a minute without read progress the app requests cancellation. If the USB scan or read remains blocked for two minutes, the importer restarts itself. The partial file starts over. Keep the same cards and camera unchanged during recovery.
 
-The current session in %LOCALAPPDATA%\XT6Import includes inventory.tsv and after.tsv for the two scans, active.tsv for interrupted transfers and reconciliation.tsv for the per-file comparison. The checkpoint is scoped to the camera and the listed paths, object IDs and sizes. A changed inventory starts a fresh read. The app always reads back the final destinations. A checkpoint cannot detect edits that leave all source identifiers and sizes unchanged. If the cards were edited, close the app and remove active.tsv before reconnecting. Keep the cards until the results have been reviewed.
+The current session in %LOCALAPPDATA%\XT6Import includes inventory.tsv and after.tsv for the two scans, staging.tsv for interrupted reads, ready.tsv for a verified SSD queue and reconciliation.tsv for the per-file comparison. The checkpoint is scoped to the camera and the listed paths, object IDs and sizes. A changed inventory starts a fresh read. The app always reads back the final destinations. A checkpoint cannot detect edits that leave all source identifiers and sizes unchanged. If the cards were edited, close the app and remove staging.tsv only if no ready.tsv exists before reconnecting. Keep the cards until the results have been reviewed.
 
 To uninstall, exit through the tray and remove the two X-T6 Import Manager shortcuts and the app's local Programs\XT6Import folder. Leave the NAS media intact.

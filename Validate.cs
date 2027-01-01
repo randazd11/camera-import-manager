@@ -26,14 +26,21 @@ class Validate {
  Assert(b.Verified==9&&b.Duplicates==2&&b.Errors==0&&b.Stable,"resume and cross-slot deduplication");
  Assert(b.Outcomes["1/B.JPG"].EndsWith("2026-11-30-15h42m10_001.JPG")&&b.Outcomes["1/B.RAF"].EndsWith("_001.RAF"),"paired burst numbering");
  Assert(b.Reviews==2&&b.Outcomes["2/D.MOV"].Contains("VIDEO"),"video and review routing");
- var c=job();var percentages=new List<int>();var sequence=new List<string>();
- c.Status=(p,m,i)=>{if(p=="Verifying storage")percentages.Add(i);};
- c.Row=(e,s,p)=>{if(s.StartsWith("Verified"))sequence.Add(e.Path);};c.Run();
+ var c=job();var percentages=new List<long>();bool released=false;
+ c.Network=(sent,checkedCount,unique,bytes,all)=>{percentages.Add(bytes);};
+ c.CameraReady=()=>released=File.Exists(c.ReadyFile);c.Run();
  Assert(c.Duplicates==2&&c.Existing==7&&c.Verified==9,"repeat import separates stored files from duplicates");
- Assert(percentages.Count==8&&percentages.SequenceEqual(percentages.OrderBy(n=>n))&&percentages.Last()==99&&
- Math.Abs(sequence.IndexOf("1/A.JPG")-sequence.IndexOf("2/A.JPG"))==1,"verify seven unique files once, credit both slots together, reserve completion for final scan");
- var d=job();bool injected=false;d.Status=(p,m,i)=>{if(!injected&&p=="Verifying storage"){File.WriteAllBytes(b.Outcomes["1/A.JPG"],Image(99));injected=true;}};d.Run();
+ Assert(released&&c.Complete&&percentages.SequenceEqual(percentages.OrderBy(n=>n))&&percentages.Last()==sources.Values.Sum(x=>x.Length)-sources["1/A.JPG"].Length-sources["1/A.RAF"].Length,"camera released after durable staging and unique byte accounting");
+ var offline=job();offline.Root=Path.Combine(tmp,"unavailable");File.WriteAllText(offline.Root,"offline");
+ try{offline.Run();throw new Exception("Expected network interruption");}catch(IOException){}
+ Assert(File.Exists(offline.ReadyFile),"offline camera dump survives upload failure");
+ var restore=job();restore.Inventory=()=>{throw new Exception("Camera needed after release");};restore.Read=null;restore.Run();
+ Assert(restore.Complete&&restore.Verified==9&&!File.Exists(restore.ReadyFile),"finish from SSD without connected camera");
+ var d=job();var damaged=b.Outcomes["1/A.JPG"];var stamp=File.GetLastWriteTimeUtc(damaged);
+ File.WriteAllBytes(damaged,Image(99));File.SetLastWriteTimeUtc(damaged,stamp);d.Run();
  Assert(d.Errors==2&&d.Verified==7,"same-length corruption blocks both source entries");
+ File.WriteAllBytes(damaged,Image(1));File.SetLastWriteTimeUtc(damaged,stamp);
+ var repair=job();repair.Run();Assert(repair.Complete,"repair retains local data until verified");
  sources.Add("1/EMPTY.JPG",new byte[0]);var f=job();f.Run();Assert(f.Errors>0,"zero-byte rejection");
  var g=job();var scan=g.Inventory;int pass=0;g.Inventory=()=>{var entries=scan();if(++pass>1)entries.RemoveAt(0);return entries;};g.Run();Assert(!g.Stable,"changed inventory");
  Directory.Delete(tmp,true);

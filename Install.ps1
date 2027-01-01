@@ -1,5 +1,5 @@
 $ErrorActionPreference='Stop'
-$folder=Join-Path $env:LOCALAPPDATA 'Programs\XT6Import\1.0.2'
+$folder=Join-Path $env:LOCALAPPDATA 'Programs\XT6Import\1.1.0'
 [IO.Directory]::CreateDirectory($folder) | Out-Null
 foreach($file in @('XT6Import.exe','PortableDeviceApiLib.dll')){
  $source=Join-Path $PSScriptRoot $file
