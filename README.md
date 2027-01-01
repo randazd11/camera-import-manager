@@ -39,6 +39,7 @@ The screenshots use example folders on drive D. To change your choices later, op
 - **Choose base folder…** sets up all five destinations together. Use the **…** beside any row to change just that folder.
 - **Require both X-T6 slots** expects files in both slots. Clear it if you're using one card.
 - **Local staging** controls when you can unplug. Choose a mode below, check the filename previews and select **Save profiles**.
+- **Incremental imports** can save time when the cards still contain files from a previous import. This is off by default.
 
 ![Camera profile editor with local staging, destination folders, filename patterns and previews](docs/screenshots/camera-settings.jpg)
 
@@ -46,6 +47,16 @@ The screenshots use example folders on drive D. To change your choices later, op
 | --- | --- | --- |
 | **On** (default) | Saves a temporary copy on the PC while uploads run in parallel. Allow space for the shoot plus 512 MiB. | Wait for the app to confirm the local copies are verified. You can then switch off and unplug the camera while uploads finish. |
 | **Off** | Writes directly to the selected folders. No local media cache is needed. | Keep the camera connected and the destination online until verification finishes. |
+
+### Incremental imports
+
+Enable **Camera settings → Incremental imports** for each camera you want to use this way. The first import reads all files. After a successful import, the app keeps a local catalogue for that camera in `%LOCALAPPDATA%\XT6Import\catalog-*.tsv`. It contains file identifiers, checksums and destination paths. Keep it private. Removing the catalogue while the app is closed makes the next import read everything again.
+
+On subsequent connections, the app matches the device, slot, source path, file size, camera timestamps, persistent ID when available and profile settings. It reads new, changed or uncertain files from the camera. If a saved destination is missing or its size or modification time changed, the camera file gets read again. Cameras without usable timestamps fall back to full reads.
+
+**Verified** means the destination matched bytes read from the camera for this import. **Rechecked** means the app hashed the saved file again and matched it to the previous checksum without rereading the card file. A replacement on the card with identical metadata could go undetected. A checksum discrepancy blocks completion.
+
+**Before formatting**, leave the camera connected and choose **Full rescan**. This bypasses the catalogue without changing your preferred mode. When incremental imports are enabled, the format button stays locked until an explicit full rescan passes, even on the first import.
 
 ### Optional TrueNAS verification
 
@@ -61,7 +72,7 @@ Use **Minimise to tray** to keep the import running. Double-click the tray icon 
 
 ### 3. Check the results
 
-Each counter shows **verified files / files found**. For example, **JPEG 275 / 283** means eight JPEG entries still need verification. Matching copies on two cards share one destination check, so both entries can advance together.
+Each counter shows **entries checked / files found**, with verified and rechecked entries listed separately. For example, **JPEG 275 / 283** means eight JPEG entries still need checking. Matching copies on two cards share one destination check, so both entries can advance together.
 
 Open **Folders** to inspect the saved files. Review anything sent to **Missing metadata** or **Unknown files**. For a file-by-file report, open `%LOCALAPPDATA%\XT6Import\reconciliation.tsv` in a spreadsheet.
 

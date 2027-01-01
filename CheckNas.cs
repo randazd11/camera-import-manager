@@ -10,7 +10,7 @@ class CheckNas {
    var state=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"XT6Import");
    var nas=NasVerifier.Load(state);
    var rows=File.ReadAllLines(Path.Combine(state,"reconciliation.tsv")).Skip(1).Select(l=>l.Split('\t')).ToArray();
-   if(rows.Length==0||rows.Any(r=>r.Length!=5||r[4]!="Verified"))throw new IOException("A verified import report is required.");
+   if(rows.Length==0||rows.Any(r=>r.Length!=5||(r[4]!="Verified"&&r[4]!="Rechecked")))throw new IOException("A completed import report is required.");
    var clock=Stopwatch.StartNew();long total=0;
    foreach(var group in rows.GroupBy(r=>r[3])){
     var info=new FileInfo(group.Key);

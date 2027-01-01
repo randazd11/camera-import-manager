@@ -1,6 +1,6 @@
 # Optional TrueNAS checksum service
 
-Use this when reading files back over SMB slows down imports. The camera still sends every source file to Windows. The service reads saved files on the NAS and returns SHA-256, byte count and modification time. Windows compares those results with the import. This does not create an independent backup.
+Use this when reading files back over SMB slows down imports. The service reads saved files on the NAS and returns SHA-256, byte count and modification time. Windows compares those results with the original checksums, including previous checksums during incremental imports. This does not create an independent backup.
 
 ## 1. Prepare the service
 

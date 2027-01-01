@@ -48,7 +48,75 @@ class Validate {
  Assert(f.FormatPlan==null&&g.FormatPlan==null&&d.FormatPlan==null,"failed validation never enables formatting");
  TestFormatting(tmp);
  TestNas(tmp);
+ TestCameraDates();
+ TestIncremental(tmp,true);
+ TestIncremental(tmp,false);
  Directory.Delete(tmp,true);
+ }
+ static void TestCameraDates(){
+  var v=(PortableDeviceApiLib.IPortableDeviceValues)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("0c15d503-d017-47ce-9016-7b3f978721cc")));
+  try{
+   var key=new PortableDeviceApiLib._tagpropertykey{fmtid=new Guid("ef6b490d-5cd8-437a-affc-da8b60ee4a3c"),pid=19};
+   var date=new CameraValue{Type=7,Value=BitConverter.DoubleToInt64Bits(46000.5)};
+   ((CameraValues)v).SetValue(ref key,ref date);
+   Assert(Camera.DateKey(v,19)=="7:"+date.Value&&Camera.DateKey(v,18)=="","WPD date extraction and missing timestamp fallback");
+   date.Type=64;date.Value=DateTime.UtcNow.ToFileTimeUtc();
+   ((CameraValues)v).SetValue(ref key,ref date);
+   Assert(Camera.DateKey(v,19)=="64:"+date.Value,"WPD file time extraction");
+  }finally{System.Runtime.InteropServices.Marshal.ReleaseComObject(v);}
+ }
+ static void TestIncremental(string tmp,bool staged){
+  var root=Path.Combine(tmp,"repeat"+staged);
+  var state=root+"-state";
+  var photos=new List<Entry>();
+  var data=Image(23);
+  Action<int> add=i=>{
+   string slot=i%2==0?"Slot 1":"Slot 2";
+   string name="Test"+i+".JPG";
+   photos.Add(new Entry{Slot=slot,Id=i.ToString(),Revision="date"+i,Name=name,Path=slot+"/"+name,Size=data.Length});
+  };
+  for(int i=0;i<539;i++)add(i);
+  int reads=0;
+  var config=Profile.Default(root);config.Incremental=true;config.LocalStaging=staged;
+  Func<Import> setup=()=>{
+   reads=0;
+   return new Import{State=state,Device="test camera",Config=config,Inventory=()=>photos.ToList(),
+    Read=(e,w)=>{reads++;w(Image(int.Parse(e.Id)/2),data.Length);},Status=(p,m,i)=>{},Row=(e,s,p)=>{}};
+  };
+  var a=setup();a.Run();
+  Assert(a.Complete&&reads==539&&a.Reused==0&&a.FormatPlan==null,"first incremental import reads 539 entries and locks formatting, staging="+staged);
+  for(int i=539;i<587;i++)add(i);
+  var b=setup();b.Run();
+  Assert(b.Complete&&reads==48&&b.Reused==539&&b.Verified==587&&b.FormatPlan==null&&
+   File.ReadAllLines(Path.Combine(state,"reconciliation.tsv")).Count(l=>l.EndsWith("\tRechecked"))==539,
+   "539 previous + 48 new, 48 USB reads and formatting locked, staging="+staged);
+  var c=setup();c.Run();
+  Assert(c.Complete&&reads==0&&c.Reused==587&&c.FormatPlan==null,"unchanged import rechecks destinations with zero USB media reads");
+  photos[0].Revision="different";photos[1].Revision="";
+  var changed=setup();changed.Run();
+  Assert(changed.Complete&&reads==2,"changed or unavailable timestamps force camera reads");
+  photos[1].Revision="restored";
+  File.Delete(b.Outcomes[photos[2].Path]);
+  var lost=setup();lost.Run();
+  Assert(lost.Complete&&reads==3,"missing saved copy forces both card entries to be read");
+  var full=setup();full.FullScan=true;full.Run();
+  Assert(full.Complete&&reads==587&&full.Reused==0&&full.FormatPlan!=null,"full rescan bypasses catalogue and permits format after verification");
+  var dest=full.Outcomes[photos[0].Path];var timestamp=File.GetLastWriteTimeUtc(dest);
+  File.WriteAllBytes(dest,Image(987));File.SetLastWriteTimeUtc(dest,timestamp);
+  var broken=setup();broken.Run();
+  Assert(!broken.Complete&&broken.Errors==2&&broken.FormatPlan==null,"same-size same-timestamp destination corruption blocks both prior entries");
+  File.WriteAllBytes(dest,Image(0));File.SetLastWriteTimeUtc(dest,timestamp);
+  if(staged){
+   add(588);
+   var interrupted=setup();
+   interrupted.RemoteDigest=f=>{throw new IOException("Test outage");};
+   try{interrupted.Run();}catch(IOException){}
+   Assert(File.Exists(interrupted.ReadyFile)&&reads==1,"mixed SSD checkpoint after interruption");
+   var resume=setup();resume.Device="";resume.Inventory=()=>{throw new Exception("Unexpected USB scan");};resume.Run();
+   Assert(resume.Complete&&resume.Reused==587&&reads==0&&resume.FormatPlan==null,"mixed recovery without camera preserves previous flags");
+  }
+  var other=setup();other.Device="another camera";other.Run();
+  Assert(other.Complete&&reads==photos.Count,"catalogues isolated by device");
  }
  static void TestNas(string tmp){
   var data=Image(9);
