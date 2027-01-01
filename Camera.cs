@@ -95,8 +95,16 @@ class Camera:IDisposable {
  data.GetStream(item.Id,ref k,0,ref optimal,out stream);
  var ptr=Marshal.AllocHGlobal(4);
  try{var reader=(System.Runtime.InteropServices.ComTypes.IStream)stream;
- byte[] buffer=new byte[Math.Min(4194304,Math.Max(65536,(int)optimal))];
- while(true){Marshal.WriteInt32(ptr,0);reader.Read(buffer,buffer.Length,ptr);int count=Marshal.ReadInt32(ptr);if(count==0)break;write(buffer,count);}
+ int chunk=optimal>0&&optimal<=4194304?(int)optimal:262144;
+ byte[] buffer=new byte[chunk];
+ long remaining=item.Size;
+ while(remaining>0){
+ int request=(int)Math.Min(remaining,chunk);
+ Marshal.WriteInt32(ptr,0);reader.Read(buffer,request,ptr);
+ int count=Marshal.ReadInt32(ptr);
+ if(count<=0||count>request)throw new IOException("Invalid camera read at byte "+(item.Size-remaining)+" of "+item.Size);
+ write(buffer,count);remaining-=count;
+ }
  }finally{Marshal.FreeHGlobal(ptr);Free(stream);}
  }
  public void Dispose(){Free(fields);Free(data);Free(props);Free(content);if(device!=null){try{device.Close();}catch(COMException){} Free(device);}}

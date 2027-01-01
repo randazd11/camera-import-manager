@@ -1,4 +1,6 @@
-# X-T6 Import Manager 1.0.0
+# X-T6 Import Manager 1.0.2
+
+The first stage tracks source bytes, including each card copy. The second tracks bytes read from unique destinations on storage. Matched entries on both cards are credited together. The last stage compares the USB inventory again. Only a successful final check displays overall completion. JPEG, RAW, video and other counters include every source entry. Prior imports count as existing copies, not additional duplicate exposures.
 
 For this Windows PC, using the signed-in account's existing access to
 `D:\Photos\X-T6`.
@@ -26,6 +28,8 @@ The app compares checksums with the final NAS files and rescans USB inventory. S
 
 The X-T6 reported one External Memory store with two slot folders. The app cannot prove the camera exposes every card file. Formatting stays locked even when all USB-visible files match. The app never formats or deletes camera media. Do not treat the visible-file count as permission to erase either card.
 
-If the camera stops returning data, power it off and reconnect. Recovery rescans the camera and reuses verified matches. The partial transfer restarts from the beginning. Rescan when idle queues a new pass. The local files in %LOCALAPPDATA%\XT6Import contain only current progress, temporary data and a rebuildable checksum index. No session archive is needed for restoration.
+If the camera stops returning data, power it off and reconnect. After a minute without read progress the app requests cancellation. If the USB scan or read remains blocked for two minutes, the importer restarts itself. The partial file starts over. Keep the same cards and camera unchanged during recovery.
+
+The current session in %LOCALAPPDATA%\XT6Import includes inventory.tsv and after.tsv for the two scans, active.tsv for interrupted transfers and reconciliation.tsv for the per-file comparison. The checkpoint is scoped to the camera and the listed paths, object IDs and sizes. A changed inventory starts a fresh read. The app always reads back the final destinations. A checkpoint cannot detect edits that leave all source identifiers and sizes unchanged. If the cards were edited, close the app and remove active.tsv before reconnecting. Keep the cards until the results have been reviewed.
 
 To uninstall, exit through the tray and remove the two X-T6 Import Manager shortcuts and the app's local Programs\XT6Import folder. Leave the NAS media intact.
