@@ -31,11 +31,12 @@ class Validate {
  c.CameraReady=()=>released=File.Exists(c.ReadyFile);c.Run();
  Assert(c.Duplicates==2&&c.Existing==7&&c.Verified==9,"repeat import separates stored files from duplicates");
  Assert(released&&c.Complete&&percentages.SequenceEqual(percentages.OrderBy(n=>n))&&percentages.Last()==sources.Values.Sum(x=>x.Length)-sources["1/A.JPG"].Length-sources["1/A.RAF"].Length,"camera released after durable staging and unique byte accounting");
- var offline=job();offline.Root=Path.Combine(tmp,"unavailable");File.WriteAllText(offline.Root,"offline");
+ // Recovery writes its own destination index. Preserve the main index for the corruption check below.
+ var offline=job();offline.State=Path.Combine(tmp,"offline-cache");offline.Root=Path.Combine(tmp,"unavailable");File.WriteAllText(offline.Root,"offline");
  try{offline.Run();throw new Exception("Expected network interruption");}catch(IOException){}
  Assert(File.Exists(offline.ReadyFile),"offline camera dump survives upload failure");
  File.Delete(offline.Root); // Restore the unavailable destination captured in the SSD queue.
- var restore=job();restore.Inventory=()=>{throw new Exception("Camera needed after release");};restore.Read=null;restore.Run();
+ var restore=job();restore.State=offline.State;restore.Inventory=()=>{throw new Exception("Camera needed after release");};restore.Read=null;restore.Run();
  Assert(restore.Complete&&restore.Verified==9&&!File.Exists(restore.ReadyFile),"finish from SSD without connected camera");
  var d=job();var damaged=b.Outcomes["1/A.JPG"];var stamp=File.GetLastWriteTimeUtc(damaged);
  File.WriteAllBytes(damaged,Image(99));File.SetLastWriteTimeUtc(damaged,stamp);d.Run();

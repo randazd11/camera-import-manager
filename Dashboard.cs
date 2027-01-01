@@ -130,7 +130,12 @@ class Dashboard:Form {
  tray.DoubleClick+=(o,e)=>Reveal();var menu=new ContextMenuStrip();
  menu.Items.Add("Show dashboard",null,(o,e)=>Reveal());menu.Items.Add("Exit importer",null,(o,e)=>Close());tray.ContextMenuStrip=menu;
  FormClosing+=(o,e)=>{exit=true;tray.Visible=false;tray.Dispose();};
- Shown+=(o,e)=>{if(Environment.GetCommandLineArgs().Contains("/tray"))Hide();
+ Shown+=(o,e)=>{
+ if(!File.Exists(Profile.FilePath)){
+  Configure();
+  if(!File.Exists(Profile.FilePath)){Close();return;}
+ }
+ if(Environment.GetCommandLineArgs().Contains("/tray"))Hide();
  new Thread(Watch){IsBackground=true}.Start();};
  }
  void Reveal(){Show();WindowState=FormWindowState.Normal;Activate();}

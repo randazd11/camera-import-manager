@@ -1,54 +1,108 @@
-# Camera Import Manager 1.3.0
+# Camera Import Manager
 
-The dashboard tracks camera bytes separately from storage verification. The app reads the camera into local storage while a second worker uploads unique files and a third reads back the final destinations. Matched entries on both cards share one verification. The numbers above each file type show verified entries out of total entries.
+Plug in your camera to copy photos and videos to your Windows PC or a network drive. Camera Import Manager sorts files by type, applies your naming rules and checks each saved file against the camera original using SHA-256.
 
-For this Windows PC, using the signed-in account's existing access to
-`D:\Photos\X-T6`.
+If you shoot RAW + JPEG to two cards, one photo can appear as four files. The app keeps one JPEG and one RAW when the copies match, and accounts for all four in the verification report.
 
-## Camera settings
+[How to install](#how-to-install) · [First import](#your-first-import) · [File naming](#file-naming) · [Recovery](#recovery-and-maintenance)
 
-Open Camera settings at the top of the dashboard. The X-T6 default works without registration. Connect a different camera in Windows Portable Devices file transfer mode, choose Add connected camera, select it, edit its name and save. Select only cameras you want to import automatically. An individual device profile overrides the default X-T6 profile. If Windows changes its device identifier, register the camera again. Connect one configured camera at a time.
+## How to install
 
-Choose a base folder or enter individual local or UNC paths for JPEG, RAW, video, missing metadata and unknown files. Use dedicated folders. The importer scans these folders to identify existing files. The Folders menu opens individual locations. Two-slot verification requires both X-T6 slot folders to contain entries. For a camera with one storage area, clear that option. Complete verification still requires a stable inventory of all visible sources.
+You'll need **64-bit Windows**, **.NET Framework 4.8**, Windows Portable Devices support and a USB data cable. Your Windows account needs read and write access to the destination folders.
 
-Type a filename pattern or choose a preset. The extension is automatic. For example, {camera}_{yyyy}{MM}{dd}_{original} produces X-T6_20270101_DSCF0123.JPG. Use {yyyy} or {yy} for year, {MM} for month, {dd} for day, {HH} for 24-hour time, {mm} for minutes, {ss} for seconds, {original} for the original stem and {camera} for your profile name. Matching JPEG and RAW patterns keep pairs together. Later collisions use _001, _002 and so on. A pattern requiring a missing date uses the missing metadata folder. Review patterns accept only camera and original tokens. Additional camera formats vary in metadata support, so use {original} for unsupported RAW or video dates.
+1. Leave the camera disconnected while you set up the app. If you're upgrading, exit the running copy from the system tray.
+2. On GitHub, select **Code → Download ZIP** and extract it to a writable folder, or clone the repository with Git.
+3. Open PowerShell in the folder containing `Build.ps1` and run these commands in order.
 
-Profiles are stored in %LOCALAPPDATA%\XT6Import\profiles.xml. Copy this file separately to preserve custom settings when rebuilding the PC. The source backup excludes personal settings. Saved changes apply to new sessions. Interrupted and staged sessions retain their original settings. Existing media is never reorganised by editing a profile.
+   ```powershell
+   .\Build.ps1
+   .\Install.ps1
+   ```
 
-## Local staging
+4. Launch **Camera Import Manager** from the desktop shortcut. The app also starts in the system tray when you sign in.
 
-In Camera settings, select the profile, change Local staging and click Save profiles. It defaults to on, including for older profiles. Changes apply to new imports. Interrupted imports and saved SSD queues keep their original mode.
+The build creates the Windows executable and camera interface locally. To run the optional checks with disposable sample files, run `.\Validate.exe` after building.
 
-- On: the app saves a local copy, lets you disconnect after SSD verification and finishes uploading in the background.
-- Off: the app writes directly to a temporary file in the selected destination folder, then renames it or routes it to review. Keep the camera connected and the destinations online until verification completes. All source entries travel to storage, including duplicates, but only unique copies are kept. A disconnect can require another camera read.
+> **On first launch**, confirm your folders in **Camera settings** and click **Save profiles**. The X-T6 defaults to **Pictures → Camera Imports → X-T6**. You can choose a local or network folder. Cancelling setup closes the app before any import starts.
 
-Both modes keep small progress and checksum records in the existing local settings directory and verify final files. The original profile path is retained across the app rename.
+![Camera Import Manager waiting for a camera, with Camera settings in the upper right and progress counters for JPEG, RAW, video and other files](docs/screenshots/dashboard.jpg)
 
-## Build from GitHub
+## Your first import
 
-Clone the repository to a local Windows folder and open PowerShell there.
-Run `./Build.ps1` before `./Install.ps1` to generate the application and
-Windows interop library. Run `./Validate.exe` for disposable file checks.
-The source repository excludes binaries and camera media. The checksum
-manifest below applies to the packaged release on storage.
+### 1. Set up a camera profile
 
-## Restore after a PC rebuild
+The screenshots use example folders on drive D. To change your choices later, open **Camera settings**. The Fujifilm X-T6 has a built-in profile. For another compatible camera, connect it in USB file transfer mode, select **Add connected camera…** and choose the device. Connect one configured camera at a time.
 
-1. Copy the release folder from the release folder to a local folder. Verify its files against SHA256.csv. Windows 64-bit with .NET Framework 4.8 and Windows Portable Devices is required.
-2. In PowerShell in that folder, run .\Install.ps1. It copies the EXE and interop DLL into %LOCALAPPDATA%\Programs\CameraImportManager and creates a desktop shortcut and a sign-in shortcut for this user. Exit any older instance using the system tray before updating.
-3. Launch Camera Import Manager from the desktop. At sign-in the app starts in the tray and shows the dashboard when the camera connects. Double-click the tray icon to show it. Closing the window exits the app. Use Minimise to tray to keep importing.
-4. For source recovery, run .\Build.ps1 and then .\Validate.exe in a writable local copy before installing. The build generates interop from the installed Windows type library. Validate uses synthetic files and a random temporary directory. Inspect.exe is a read-only camera diagnostic. Run it only while the dashboard is closed.
+- **Choose base folder…** sets up all five destinations together. Use the **…** beside any row to change just that folder.
+- **Require both X-T6 slots** expects files in both slots. Clear it if you're using one card.
+- **Local staging** controls when you can unplug. Choose a mode below, check the filename previews and select **Save profiles**.
 
-## Import
+![Camera profile editor with local staging, destination folders, filename patterns and previews](docs/screenshots/camera-settings.jpg)
 
-Use USB CARD READER mode and a data cable. Leave the camera powered on. The app scans both slots. With local staging enabled, allow enough space on the PC for the entire shoot plus 512 MiB free. Staging uses %LOCALAPPDATA%\XT6Import\Staging. Files remain there until the entire import passes verification. When the app has rescanned both slots, verified the SSD copies and saved a recovery manifest, it closes the USB connection and tells you when you may switch off and disconnect. Keep the PC awake, the app running and the cards intact while storage finishes. If the network fails, the completed SSD queue can resume when the app restarts with no camera connected. Do not delete or modify the queue. JPEG and RAF dates use EXIF DateTimeOriginal, MOV and MP4 use the stored QuickTime movie header creation time without PC time zone conversion. Check camera clock settings. Files lacking usable dates or a known type go to REVIEW.
+| Local staging | How it works | When to disconnect |
+| --- | --- | --- |
+| **On** (default) | Saves a temporary copy on the PC while uploads run in parallel. Allow space for the shoot plus 512 MiB. | Wait for the app to confirm the local copies are verified. You can then switch off and unplug the camera while uploads finish. |
+| **Off** | Writes directly to the selected folders. No local media cache is needed. | Keep the camera connected and the destination online until verification finishes. |
 
-The app compares checksums with the final NAS files and rescans USB inventory. Scanning both copies of backup media takes time. Network interruption may leave a .partial file on the share. Complete matching partials are reused. Incomplete partials are never counted as verified media. Do not remove files during a transfer.
+### 2. Connect and import
 
-The X-T6 reported one External Memory store with two slot folders. The app cannot prove the camera exposes every card file. The Format on camera button opens instructions only after all USB entries pass verification. Confirm you have checked for any new or hidden files before using the camera menu. The camera itself requires confirmation separately for each slot. The app never formats or deletes camera media. Do not treat the visible-file count as permission to erase either card.
+On the X-T6, choose **Network/USB Settings → Connection Mode → USB Card Reader**. Switch the camera off, connect it with a USB data cable and switch it on. The dashboard opens and starts importing automatically.
 
-If the camera stops returning data, power it off and reconnect. After a minute without read progress the app requests cancellation. If the USB scan or read remains blocked for two minutes, the importer restarts itself. The partial file starts over. Keep the same cards and camera unchanged during recovery.
+Use **Minimise to tray** to keep the import running. Double-click the tray icon to reopen the dashboard. Closing the window exits the app.
 
-The current session in %LOCALAPPDATA%\XT6Import includes inventory.tsv and after.tsv for the two scans, staging.tsv for interrupted reads, ready.tsv for a verified SSD queue and reconciliation.tsv for the per-file comparison. The checkpoint is scoped to the camera and the listed paths, object IDs and sizes. A changed inventory starts a fresh read. The app always reads back the final destinations. A checkpoint cannot detect edits that leave all source identifiers and sizes unchanged. If the cards were edited, close the app and remove staging.tsv only if no ready.tsv exists before reconnecting. Keep the cards until the results have been reviewed.
+### 3. Check the results
 
-To uninstall, exit through the tray and remove the two Camera Import Manager shortcuts and the app's local Programs\CameraImportManager folder. Leave the NAS media intact.
+Each counter shows **verified files / files found**. For example, **JPEG 275 / 283** means eight JPEG entries still need verification. Matching copies on two cards share one destination check, so both entries can advance together.
+
+Open **Folders** to inspect the saved files. Review anything sent to **Missing metadata** or **Unknown files**. For a file-by-file report, open `%LOCALAPPDATA%\XT6Import\reconciliation.tsv` in a spreadsheet.
+
+> **Disconnecting and formatting are separate decisions.** The app verifies only files the camera exposes over USB. **Format on camera…** opens instructions after verification. The app never erases a card. Check for hidden, protected or newly captured files before formatting on the camera.
+
+## File naming
+
+Choose a preset or enter a pattern for each file type. The app adds the extension automatically. Use matching JPEG and RAW patterns to keep pairs together.
+
+| Pattern | Example |
+| --- | --- |
+| `{yyyy}-{MM}-{dd}-{HH}h{mm}m{ss}` | `2027-01-01-14h32m05.JPG` |
+| `{camera}_{yyyy}{MM}{dd}_{original}` | `X-T6_20270101_DSCF0123.RAF` |
+| `{original}` | `DSCF0123.MOV` |
+
+Use `{yyyy}` or `{yy}` for the year, `{MM}` for the month, `{dd}` for the day, and `{HH}`, `{mm}`, `{ss}` for the 24-hour clock. The first capture gets the plain name. Later collisions get `_001`, `_002` and so on.
+
+Photo dates come from EXIF capture time. MOV and MP4 dates use the recorded movie header time without a PC time zone adjustment. Metadata support varies by camera and format. If a date is required but unavailable, the file goes to **Missing metadata**. Review folders support `{camera}` and `{original}`.
+
+## Compatibility and privacy
+
+The Fujifilm X-T6 has been tested over USB on Windows. Other cameras must expose their files through Windows Portable Devices. Try a small import with both cards before relying on a new camera.
+
+Your profile can contain network paths and a device identifier hash. Import reports can include filenames and locations. Keep these files private and check screenshots before sharing. Verification checks the saved copy against the bytes received from the camera. Keep a separate backup of important work before formatting.
+
+## Recovery and maintenance
+
+<details>
+<summary><strong>Resume an interrupted transfer</strong></summary>
+
+Keep the cards unchanged. If the camera stops responding, switch it off, reconnect it and switch it back on. The app retries automatically. An incomplete file may need to transfer again.
+
+If the app already confirmed the SSD copies, restore access to the destination and reopen the app. It can finish from the local queue without the camera. Leave the staging folder and any temporary files alone until verification completes.
+
+The app keeps the current session in `%LOCALAPPDATA%\XT6Import`. The files `inventory.tsv` and `after.tsv` record the two camera scans. The files `staging.tsv` and `ready.tsv` support recovery. A resumed import keeps its original profile settings.
+
+</details>
+
+<details>
+<summary><strong>Restore after a PC rebuild</strong></summary>
+
+1. Before rebuilding, finish pending imports and copy `%LOCALAPPDATA%\XT6Import\profiles.xml` separately if it exists.
+2. Follow [How to install](#how-to-install) through step 3 on the new PC.
+3. Restore `profiles.xml` to its original location before launching. Confirm the destination folders and register the camera again if Windows assigned a new device identifier.
+
+</details>
+
+<details>
+<summary><strong>Uninstall</strong></summary>
+
+Exit the app from the system tray. Remove the Camera Import Manager shortcuts from the desktop and Startup folder, then remove `%LOCALAPPDATA%\Programs\CameraImportManager`. Keep your media folders and any unfinished SSD queue intact.
+
+</details>

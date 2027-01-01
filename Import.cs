@@ -7,7 +7,7 @@ using System.Text;
 using System.Diagnostics;
 
 class Import {
- public const string Share=@"D:\Photos\X-T6";
+ public static readonly string Share=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),"Camera Imports","X-T6");
  public string Root=Share;
  public Profile Config;
  public Action<Profile> UsingProfile=p=>{};
