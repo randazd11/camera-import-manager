@@ -26,7 +26,10 @@ class Dashboard:Form {
  ProgressBar bar=new ProgressBar();
  ListView grid=new ListView();
  Dictionary<string,ListViewItem> rows=new Dictionary<string,ListViewItem>();
- Button guide;
+ Button format;
+ CardFormat eligible,requested;
+ volatile bool formatting;
+ void LockFormat(){eligible=null;format.Enabled=false;}
  Profile active=Profile.Default(Import.Share);
  Label title,footer;
  volatile bool editing,busy;
@@ -35,13 +38,14 @@ class Dashboard:Form {
   footer.Text=(p.LocalStaging?"Local staging on":"Direct transfer")+"     ·     JPEG    "+p.Folders[0]+"      ·      RAW    "+p.Folders[1];
  }
  void Configure(){
+  if(formatting)return;
   editing=true;
   try{
    using(var form=new Settings(active.Key)){
     if(form.ShowDialog(this)==DialogResult.OK&&!busy){
      var profiles=Profile.Load();
      SetProfile(profiles.Find(p=>p.Key==active.Key)??profiles[0]);
-     guide.Enabled=false;
+     LockFormat();
      warning.Text="Settings saved. Reconnect or rescan to use them.";
     }
    }
@@ -122,14 +126,19 @@ class Dashboard:Form {
  var tools=new FlowLayoutPanel{Dock=DockStyle.Fill};
 
  tools.Controls.Add(ButtonOf("Folders",OpenFolder));
- tools.Controls.Add(ButtonOf("Rescan when idle",()=>retry=true));
- guide=ButtonOf("Format on camera…",FormatGuide);guide.Enabled=false;tools.Controls.Add(guide);
+ tools.Controls.Add(ButtonOf("Rescan when idle",()=>{if(!busy&&!formatting){LockFormat();retry=true;}}));
+ format=ButtonOf("Format cards on camera…",RequestFormat);
+ format.EnabledChanged+=(o,e)=>format.BackColor=format.Enabled?Color.FromArgb(151,43,36):Color.FromArgb(215,224,231);
+ format.Enabled=false;tools.Controls.Add(format);
  tools.Controls.Add(ButtonOf("Minimise to tray",()=>Hide()));
  pane.Controls.Add(tools);footer=Box("",9);pane.Controls.Add(footer);SetProfile(active);
  tray=new NotifyIcon{Text=Text,Visible=true,Icon=SystemIcons.Application};
  tray.DoubleClick+=(o,e)=>Reveal();var menu=new ContextMenuStrip();
  menu.Items.Add("Show dashboard",null,(o,e)=>Reveal());menu.Items.Add("Exit importer",null,(o,e)=>Close());tray.ContextMenuStrip=menu;
- FormClosing+=(o,e)=>{exit=true;tray.Visible=false;tray.Dispose();};
+ FormClosing+=(o,e)=>{
+  if(formatting&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;return;}
+  exit=true;tray.Visible=false;tray.Dispose();
+ };
  Shown+=(o,e)=>{
  if(!File.Exists(Profile.FilePath)){
   Configure();
@@ -179,14 +188,35 @@ class Dashboard:Form {
   foreach(var e in files)UpdateRow(e,"Queued","");
   UI(()=>grid.EndUpdate());
  }
- void FormatGuide(){
-  if(!guide.Enabled)return;
-  MessageBox.Show(this,
-   "All USB-visible files from this import matched their destinations. USB may expose only part of the camera storage. Windows cannot confirm hidden contents or safely target each card.\n\n"+
-   "Keep any card with new, protected or unverified files. Check the cards and confirm you have everything before erasing. Formatting removes all files, including protected pictures.\n\n"+
-   "Disconnect USB and use the camera format menu. On an X-T6 use MENU/OK → Setup → User Setting → Format. Select the intended slot and confirm on the camera. Repeat only for a second card you have checked.\n\n"+
-   "This window does not erase anything.","Format on camera",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+ void RequestFormat(){
+  if(eligible==null||busy||retry||formatting)return;
+  var plan=eligible;LockFormat();formatting=true;
+  warning.Text="Checking camera support. Keep USB connected.";
+  Interlocked.Exchange(ref requested,plan);
  }
+ // Runs on the same worker as imports. Never queue a format in the retry path.
+ void RunFormat(CardFormat plan){
+  string result;
+  try{
+   result=Camera.FormatCards(plan,()=> (bool)Invoke(new Func<bool>(()=>{
+    var answer=MessageBox.Show(this,
+     "X-T6    •    Slot 1: "+plan.First+" verified    •    Slot 2: "+plan.Second+" verified\n\n"+
+     "This will permanently erase BOTH SD cards, including protected files and files hidden from USB. Windows cannot select one slot.\n\n"+
+     "Select Yes only if you have checked both cards and have a separate backup.\n\nFormat both SD cards now?",
+     "Permanently erase both SD cards?",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2);
+    if(answer==DialogResult.Yes)warning.Text="Rechecking files and formatting both cards. Do not disconnect.";
+    return answer==DialogResult.Yes;
+   })),()=>exit);
+  }catch(Exception ex){
+   result=(plan.Sent?"Format outcome uncertain. Check both cards. No retry sent. ":"Formatting blocked. ")+ex.Message;
+  }
+  UI(()=>{
+   formatting=false;LockFormat();warning.Text=result;
+   MessageBox.Show(this,result,"Format cards on camera",MessageBoxButtons.OK,
+    result.StartsWith("Format accepted. No")?MessageBoxIcon.Information:MessageBoxIcon.Warning);
+  });
+ }
+ class EmptyCamera:Exception {}
  void ProcessCamera(string id,Profile profile){
   var job=new Import{Device=id??"",Config=profile};
   job.UsingProfile=p=>UI(()=>{SetProfile(p);if(!p.LocalStaging)warning.Text="Direct transfer. Keep the camera connected until verification finishes.";});
@@ -204,6 +234,7 @@ class Dashboard:Form {
       files.Add(x);
       if(files.Count%50==0)Progress(initial?"Scanning cards":"Reconciling",files.Count+" entries",-1);
      }
+     if(initial&&files.Count==0)throw new EmptyCamera();
      initial=false;return files;
     };
     job.Read=camera.Read;
@@ -231,8 +262,9 @@ class Dashboard:Form {
    };
    job.Run();
    UI(()=>{
-    guide.Enabled=job.Complete;
+    eligible=job.FormatPlan;format.Enabled=eligible!=null;
     warning.Text=job.Complete?"USB files verified. You can disconnect. Check for hidden files before formatting.":"Verification incomplete. Keep the original media intact.";
+    if(job.Complete&&eligible==null)warning.Text="Verified. USB formatting locked. Check both cards and use the camera menu.";
     tray.ShowBalloonTip(5000,Text,job.Verified+" entries verified. "+warning.Text,job.Complete?ToolTipIcon.Info:ToolTipIcon.Warning);
    });
   }finally{if(camera!=null)camera.Dispose();}
@@ -244,18 +276,25 @@ class Dashboard:Form {
  Progress("Waiting for camera","Connect your camera in USB CARD READER mode.",0);
  while(!exit){
  try{
+ var request=Interlocked.Exchange(ref requested,null);
+ if(request!=null){
+  if(done&&!retry&&last==request.Device&&!File.Exists(Path.Combine(statePath,"ready.tsv")))RunFormat(request);
+  else UI(()=>{formatting=false;LockFormat();warning.Text="Camera session changed. Rescan before formatting.";});
+  continue;
+ }
  bool cached=File.Exists(Path.Combine(statePath,"ready.tsv"));
  if(editing){Thread.Sleep(300);continue;}
  Profile selection=null;
  string id=cached?null:Camera.Find(out selection);
  if(editing)continue;
  if(id==null&&!cached){
+ if(last!=null)UI(()=>{LockFormat();warning.Text="Camera disconnected. Formatting locked.";});
  if((last!=null&&!done)||retry){Progress("Waiting for camera","Reconnect the camera to scan both slots again.",0);
  UI(()=>warning.Text="Camera disconnected. Formatting locked.");}
  last=null;done=false;retry=false;
  }else if(id!=last||retry||(!done&&DateTime.UtcNow>=next)){
  bool open=id!=last||retry||cached;last=id;done=false;retry=false;
- UI(()=>{guide.Enabled=false;if(open)Reveal();grid.Items.Clear();rows.Clear();ResetCounts();one.Text="Slot 1    Scanning";two.Text="Slot 2    Scanning";
+ UI(()=>{LockFormat();if(open)Reveal();grid.Items.Clear();rows.Clear();ResetCounts();one.Text="Slot 1    Scanning";two.Text="Slot 2    Scanning";
  summary.Text="Checking camera";warning.Text="Formatting locked   /   Keep the camera connected.";});
  if(cached)Progress("Restoring SSD queue","Rechecking local copies",-1);else Progress("Scanning cards","Reading X-T6 via USB",-1);
  busy=true;
@@ -263,11 +302,15 @@ class Dashboard:Form {
  done=true;
  if(cached)last=Camera.Find();
  }
+ }catch(EmptyCamera){
+ done=true;
+ Progress("No USB-visible files","Check both slots on the camera. Rescan after adding files.",0);
+ UI(()=>{LockFormat();one.Text="Slot 1    —";two.Text="Slot 2    —";summary.Text="No files imported";warning.Text="Formatting locked. No files to verify.";});
  }catch(Exception e){
  if(exit)return;
  next=DateTime.UtcNow.AddSeconds(8);done=false;
  Progress("Import interrupted",e.Message+"   ·   Automatic retry in 8 seconds",0);
- UI(()=>warning.Text="Verification incomplete. Keep both cards intact.");
+ UI(()=>{LockFormat();warning.Text="Verification incomplete. Keep both cards intact.";});
  }
  Thread.Sleep(2000);
  }}

@@ -45,6 +45,52 @@ class Validate {
  var repair=job();repair.Run();Assert(repair.Complete,"repair retains local data until verified");
  sources.Add("1/EMPTY.JPG",new byte[0]);var f=job();f.Run();Assert(f.Errors>0,"zero-byte rejection");
  var g=job();var scan=g.Inventory;int pass=0;g.Inventory=()=>{var entries=scan();if(++pass>1)entries.RemoveAt(0);return entries;};g.Run();Assert(!g.Stable,"changed inventory");
+ Assert(f.FormatPlan==null&&g.FormatPlan==null&&d.FormatPlan==null,"failed validation never enables formatting");
+ TestFormatting(tmp);
  Directory.Delete(tmp,true);
+ }
+ static void TestFormatting(string tmp){
+  // Fake camera and command only. This test never opens a USB device.
+  var files=new List<Entry>();
+  var jpg=Image(4);
+  foreach(string slot in new[]{"Slot 1","Slot 2"})
+   files.Add(new Entry{Slot=slot,Name="A.JPG",Path=slot+"/A.JPG",Id=slot,Size=jpg.Length});
+  Func<List<Entry>> scan=()=>files.ToList();
+  Func<Import> run=()=>{
+   var job=new Import{Device="demo",Root=Path.Combine(tmp,"cards"),State=Path.Combine(tmp,"state"),
+    Inventory=scan,Read=(e,w)=>w(e.Id=="unknown"?Image(5):jpg,jpg.Length),Status=(p,m,i)=>{},Row=(e,s,p)=>{}};
+   job.Run();return job;
+  };
+  files.Add(new Entry{Slot="Slot 2",Name="other.bin",Path="Slot 2/other.bin",Id="unknown",Size=jpg.Length});
+  var review=run();
+  Assert(review.Complete&&review.Reviews>0&&review.FormatPlan==null,"review items block formatting even after verification");
+  files.RemoveAt(2);
+  var good=run();
+  Assert(good.Complete&&good.Verified==2&&good.FormatPlan!=null,"verified two-slot import unlocks the one-shot action");
+  int calls=0;
+  Action send=()=>calls++;
+  var plan=good.FormatPlan;
+  plan.Execute("demo",scan,()=>false,send);
+  Assert(!plan.Sent&&calls==0,"cancellation does not send a command");
+  try{run().FormatPlan.Execute("other",scan,()=>true,send);}catch(IOException){}
+  Assert(calls==0,"wrong camera blocked");
+  try{run().FormatPlan.Execute("demo",()=>files.Take(1).ToList(),()=>true,send);}catch(IOException){}
+  Assert(calls==0,"missing card blocked");
+  try{run().FormatPlan.Execute("demo",()=>files.Concat(new[]{files[0]}).ToList(),()=>true,send);}catch(IOException){}
+  Assert(calls==0,"new entry blocks formatting");
+  plan=run().FormatPlan;
+  plan.Execute("demo",scan,()=>true,send);
+  try{plan.Execute("demo",scan,()=>true,send);}catch(InvalidOperationException){}
+  Assert(plan.Sent&&calls==1,"confirmation sends exactly one simulated command");
+  plan=run().FormatPlan;
+  try{plan.Execute("demo",scan,()=>true,()=>{calls++;throw new IOException("disconnect");});}catch(IOException){}
+  try{plan.Execute("demo",scan,()=>true,send);}catch(InvalidOperationException){}
+  Assert(calls==2,"uncertain outcome is never retried");
+  plan=run().FormatPlan;
+  File.Delete(good.Outcomes[files[0].Path]);
+  try{plan.Execute("demo",scan,()=>true,send);}catch(IOException){}
+  Assert(calls==2,"missing destination blocks formatting");
+  files.RemoveAt(1);
+  Assert(run().FormatPlan==null,"single slot cannot arm both-card formatting");
  }
 }

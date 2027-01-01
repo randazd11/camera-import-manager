@@ -22,6 +22,7 @@ class Import {
  public long Total,Done;
  public readonly Stopwatch Clock=new Stopwatch();
  public readonly Dictionary<string,string> Outcomes=new Dictionary<string,string>();
+ public CardFormat FormatPlan {get;private set;}
  Dictionary<string,string> hashes=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
  Dictionary<string,string> pairs=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
  Dictionary<string,string> cache=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
@@ -372,6 +373,8 @@ class Import {
   WriteAtomic(report,linesOut);Save();
   Complete=Stable&&Errors==0&&Verified==list.Count&&checkedBytes==uniqueBytes&&checkedCount==unique;
   if(Complete){
+   if(!resume && Reviews==0 && Device!="" && Config.Key=="XT6")
+    FormatPlan=CardFormat.Create(Device,list,jobs.Values.Select(c=>new CardFormat.Saved(c.Path,c.Item.Size,c.VerifiedTime)));
    File.Delete(ReadyFile);File.Delete(journal);File.Delete(frozen);
    if(staged)foreach(var c in jobs.Values)File.Delete(c.Local);
   }

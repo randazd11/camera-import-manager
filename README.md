@@ -7,7 +7,7 @@ If you shoot RAW + JPEG to two cards, one photo can appear as four files. The ap
 > [!WARNING]
 > **Formatting an SD card can permanently erase your photos and videos.** Camera Import Manager only verifies files the camera exposes over USB. A successful import cannot rule out hidden files or damage already present on the card. Before formatting either card, check the [verification report](#3-check-the-results), open representative files from the destination and confirm you have a second verified copy on separate storage. If anything is missing or uncertain, keep both cards intact.
 
-[How to install](#how-to-install) · [First import](#your-first-import) · [Format on camera](#how-the-format-on-camera-button-works) · [File naming](#file-naming) · [Recovery](#recovery-and-maintenance) · [Licence](#licence-and-disclaimer)
+[How to install](#how-to-install) · [First import](#your-first-import) · [Format cards on camera](#how-the-format-on-camera-button-works) · [File naming](#file-naming) · [Recovery](#recovery-and-maintenance) · [Licence](#licence-and-disclaimer)
 
 ## How to install
 
@@ -61,7 +61,8 @@ Open **Folders** to inspect the saved files. Review anything sent to **Missing m
 
 ## How the Format on camera button works
 
-**Format on camera…** opens a guide. Clicking the button or selecting **OK** in the guide never erases a file or formats a card. You choose and confirm each slot on the camera itself.
+> [!CAUTION]
+> **Format cards on camera…** sends a real format command after you select **Yes**. Assume it will permanently erase **both SD cards**, including protected files. The X-T6 presents one combined USB storage target. To format just one card, use the camera's own menu instead.
 
 ### When does it unlock?
 
@@ -71,15 +72,19 @@ The button stays disabled until the current import passes all three checks.
 2. **Destination verification** — The app reads back each unique saved file and checks its size and SHA-256 checksum against the source. Empty files, unknown sizes and verification errors block completion.
 3. **Reconciliation** — Every source entry has a verified destination, including duplicates. For example, identical JPEGs on two cards count as two verified entries but share one saved file.
 
-With local staging enabled, you may see a message that you can disconnect while uploads are still running. **Wait for destination verification to finish before considering formatting.** If verification fails, keep both cards intact and follow the [recovery instructions](#recovery-and-maintenance).
+The button also requires a connected X-T6, verified files in both slots and no files routed to review. A single-card import, an empty camera or a session restored from the SSD alone cannot unlock it. The app checks for USB format support and a single storage target before asking for confirmation.
+
+With local staging enabled, you may be able to disconnect while uploads are still running. To format through the app, keep the camera connected through final verification. If you disconnected, reconnect and run a fresh import. If verification fails, keep both cards intact and follow the [recovery instructions](#recovery-and-maintenance).
 
 ### Before you format either card
 
-The guide reflects the completed import. It cannot detect files hidden from USB or photos taken since the last scan. It also **does not check for a second independent backup**.
+The app cannot detect files hidden from USB. It **does not check for a second independent backup**.
 
 1. Check that every entry in the [verification report](#3-check-the-results) is marked **Verified**. Review both cards for hidden, protected or newly captured files.
 2. Open a sample of the saved photos and videos and confirm you have a second verified copy on separate storage.
-3. Disconnect USB and open the camera's **Format** menu. Check the selected slot before confirming. Formatting can erase protected photos too. Repeat only after checking the other card separately.
+3. Click **Format cards on camera…** and check the verified count for each slot. Choose **No** to cancel. Choose **Yes** only to erase both cards. Keep the camera powered and connected.
+4. The app rechecks destination sizes and modification times, rescans the camera and compares the visible inventory with the verified import. If these checks pass, it sends a single format command. It never retries automatically.
+5. Check the result on the camera. The app reports the command response and rescans for visible files. An empty USB listing cannot independently confirm the format of each physical card. If the result is uncertain, inspect both slots before proceeding.
 
 ## File naming
 

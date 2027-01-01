@@ -17,7 +17,7 @@ class Entry {
  public long Size;
  public string Identity {get{return Path+"|"+Size+"|"+Id;}}
 }
-class Camera:IDisposable {
+partial class Camera:IDisposable {
  IPortableDeviceKeyCollection fields;
  IPortableDevice device;
  IPortableDeviceContent content;
@@ -57,10 +57,11 @@ class Camera:IDisposable {
  return devices;
  }finally{if(arr!=IntPtr.Zero)Marshal.FreeHGlobal(arr);Free(manager);}
  }
- public Camera(string id){
+ public Camera(string id):this(id,false){}
+ private Camera(string id,bool writable){
  device=new PortableDeviceFTMClass();
  var v=(IPortableDeviceValues)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("0c15d503-d017-47ce-9016-7b3f978721cc")));
- try{var k=K(9,"204d9f0c-2292-4080-9f42-40664e70f859");v.SetUnsignedIntegerValue(ref k,0x80000000);
+ try{var k=K(9,"204d9f0c-2292-4080-9f42-40664e70f859");v.SetUnsignedIntegerValue(ref k,writable?0xc0000000u:0x80000000u);
  device.Open(id,v);device.Content(out content);content.Properties(out props);content.Transfer(out data);
  fields=(IPortableDeviceKeyCollection)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("de2d022d-2480-43be-97f0-d1fa2cf98f4f")));foreach(uint p in new uint[]{4,7,11,12}){var key=K(p);fields.Add(ref key);}}
  catch{Dispose();throw;}finally{Free(v);}
