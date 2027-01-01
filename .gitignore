@@ -7,8 +7,6 @@
 current.txt
 pending.txt
 *.jpg
-!docs/screenshots/dashboard.jpg
-!docs/screenshots/camera-settings.jpg
 *.jpeg
 *.raf
 *.mov
@@ -35,3 +33,6 @@ XT6Import/
 *.avi
 xt6-check-*/
 *.media
+!docs/screenshots/dashboard.png
+!docs/screenshots/dashboard-dark.png
+!docs/screenshots/camera-settings.png

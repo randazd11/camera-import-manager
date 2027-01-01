@@ -1,13 +1,17 @@
 # Camera Import Manager
 
-Plug in your camera to copy photos and videos to your Windows PC or a network drive. Camera Import Manager sorts files by type, applies your naming rules and checks each saved file against the camera original using SHA-256.
+Plug in your camera to copy photos and videos to your Windows PC or a network drive. Camera Import Manager sorts files by type, applies your naming rules and uses SHA-256 to check saved files. The dashboard shows when you can unplug and when the entire import is verified.
 
 If you shoot RAW + JPEG to two cards, one photo can appear as four files. The app keeps one JPEG and one RAW when the copies match, and accounts for all four in the verification report.
 
 > [!WARNING]
 > **Formatting an SD card can permanently erase your photos and videos.** Camera Import Manager only verifies files the camera exposes over USB. A successful import cannot rule out hidden files or damage already present on the card. Before formatting either card, check the [verification report](#3-check-the-results), open representative files from the destination and confirm you have a second verified copy on separate storage. If anything is missing or uncertain, keep both cards intact.
 
-[How to install](#how-to-install) · [First import](#your-first-import) · [Format cards on camera](#how-the-format-on-camera-button-works) · [File naming](#file-naming) · [Recovery](#recovery-and-maintenance) · [Licence](#licence-and-disclaimer)
+[How to install](#how-to-install) · [Dashboard](#reading-the-dashboard) · [First import](#your-first-import) · [Format cards on camera](#how-the-format-on-camera-button-works) · [File naming](#file-naming) · [Recovery](#recovery-and-maintenance) · [Licence](#licence-and-disclaimer)
+
+![Light dashboard during a sample import with camera, destination and verification progress, file counts and transfer rates](docs/screenshots/dashboard.png)
+
+*Sample import in light mode. All filenames, paths and progress figures shown here are examples.*
 
 ## How to install
 
@@ -28,7 +32,23 @@ The build creates the Windows executable and camera interface locally. To run th
 
 > **On first launch**, confirm your folders in **Camera settings** and click **Save profiles**. The X-T6 defaults to **Pictures → Camera Imports → X-T6**. You can choose a local or network folder. Cancelling setup closes the app before any import starts.
 
-![Camera Import Manager waiting for a camera, with Camera settings in the upper right and progress counters for JPEG, RAW, video and other files](docs/screenshots/dashboard.jpg)
+## Reading the dashboard
+
+The three panels measure different parts of the import. They can progress at different speeds.
+
+| Panel | What it measures |
+| --- | --- |
+| **Camera to SSD** or **Camera read** | Bytes read in the current transfer plan. The time estimate covers the remaining camera reads. |
+| **Destination** | Source entries saved or matched to a copy already in the destination. Duplicates can advance this counter without writing more data. |
+| **Verification** | Entries whose saved copies passed the checksum check. Windows reads the saved files, including files on network drives. |
+
+**Wait for the disconnect message.** With local staging on, the app checks the SSD after camera reads reach 100%. Once **Safe to disconnect** appears, you can unplug while the PC finishes saving and verifying files. Keep the app running and the cards intact. With staging off, stay connected until the import completes.
+
+![Dark dashboard showing Safe to disconnect with destination transfers and verification still underway](docs/screenshots/dashboard-dark.png)
+
+- Use **Dark mode** or **Light mode** in the header. The app remembers your preference.
+- The graphs show recent throughput. The file activity header tracks elapsed time, duplicates, previous entries and errors.
+- Click **Following latest** to pause automatic scrolling while you inspect a row. Click **Follow latest** to resume. Double-click a saved file to locate it in Explorer.
 
 ## Your first import
 
@@ -41,7 +61,7 @@ The screenshots use example folders on drive D. To change your choices later, op
 - **Local staging** controls when you can unplug. Choose a mode below, check the filename previews and select **Save profiles**.
 - **Incremental imports** can save time when the cards still contain files from a previous import. This is off by default.
 
-![Camera profile editor with local staging, destination folders, filename patterns and previews](docs/screenshots/camera-settings.jpg)
+![Camera profile editor with incremental imports, local staging, destination folders, filename patterns and previews](docs/screenshots/camera-settings.png)
 
 | Local staging | How it works | When to disconnect |
 | --- | --- | --- |
@@ -68,7 +88,7 @@ Use **Minimise to tray** to keep the import running. Double-click the tray icon 
 
 Each counter shows **entries checked / files found**, with verified and rechecked entries listed separately. For example, **JPEG 275 / 283** means eight JPEG entries still need checking. Matching copies on two cards share one destination check, so both entries can advance together.
 
-Open **Folders** to inspect the saved files. Review anything sent to **Missing metadata** or **Unknown files**. For a file-by-file report, open `%LOCALAPPDATA%\XT6Import\reconciliation.tsv` in a spreadsheet.
+Select **Open folders** to inspect the saved files. Review anything sent to **Missing metadata** or **Unknown files**. For a file-by-file report, open `%LOCALAPPDATA%\XT6Import\reconciliation.tsv` in a spreadsheet.
 
 ## How the Format on camera button works
 

@@ -20,6 +20,11 @@ class Import {
  public int Verified,Duplicates,Existing,Errors,Reviews;
  public bool Stable;
  public long Total,Done;
+ // Physical I/O counters exclude cached reads and existing destination matches.
+ internal long InputBytes,OutputBytes;
+ internal volatile bool PlanReady,AllQueued;
+ internal long CheckedBytes {get{lock(metrics)return checkedBytes;}}
+ internal long UniqueBytes {get{lock(metrics)return uniqueBytes;}}
  public readonly Stopwatch Clock=new Stopwatch();
  public readonly Dictionary<string,string> Outcomes=new Dictionary<string,string>();
  public CardFormat FormatPlan {get;private set;}
@@ -182,6 +187,8 @@ class Import {
     Check();count+=n;
     if(count>e.Size)throw new IOException("Source exceeded its reported size.");
     output.Write(buffer,0,n);sha.TransformBlock(buffer,0,n,null,0);Done+=n;
+    System.Threading.Interlocked.Add(ref InputBytes,n);
+    if(!Config.LocalStaging)System.Threading.Interlocked.Add(ref OutputBytes,n);
     Status("Reading camera",e.Name+"    "+(Done/1e9).ToString("0.00")+" / "+(Total/1e9).ToString("0.00")+" GB",(int)(Done*100/Total));
    });
    output.Flush(true);
@@ -216,7 +223,7 @@ class Import {
     using(var input=File.OpenRead(c.Local))
     using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None,1048576)){
      var b=new byte[1048576];int n;
-     while((n=input.Read(b,0,b.Length))>0){Check();output.Write(b,0,n);}
+     while((n=input.Read(b,0,b.Length))>0){Check();output.Write(b,0,n);System.Threading.Interlocked.Add(ref OutputBytes,n);}
      output.Flush(true);
     }
    }
@@ -305,6 +312,7 @@ class Import {
   dirs=Config.Folders;UsingProfile(Config);
   if(!resume)LoadCatalog(list);
   Total=list.Where(e=>!previous.ContainsKey(e.Path)).Sum(e=>Math.Max(0L,e.Size));
+  PlanReady=true;
   if(Reused>0)Status("Incremental import",(list.Count-Reused)+" camera reads   ·   "+Reused+" previous entries to recheck",0);
   if(!resume&&!RestartReads&&Device!=""&&File.Exists(journal)){
    foreach(string line in File.ReadLines(journal)){
@@ -388,6 +396,7 @@ class Import {
     }
     records.Add(new KeyValuePair<Entry,Copy>(saved.Item,copy));
    }
+   AllQueued=true;
    upload.CompleteAdding();
    if(!resume){
     Status("Reconciling","Rescanning USB storage before releasing the camera",-1);
