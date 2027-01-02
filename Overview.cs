@@ -74,6 +74,8 @@ partial class Dashboard {
   grid.BackColor=filesHeader.BackColor=bottom.BackColor=empty.BackColor=surface;
   grid.ForeColor=activity.ForeColor=ink;empty.ForeColor=muted;
   foreach(var b in new[]{folders,minimise,rescan,follow}){b.BackColor=paper;b.ForeColor=ink;}
+  uploadAll.BackColor=blue;uploadAll.ForeColor=dark?paper:Color.White;
+  browse.BackColor=teal;browse.ForeColor=dark?paper:Color.White;
   StyleFormat();UpdateWarning();UpdateFollow();grid.Invalidate();overview.Invalidate();
  }
  void StyleFormat(){
@@ -116,6 +118,12 @@ partial class Dashboard {
   activity.TextAlign=ContentAlignment.MiddleLeft;activity.Font=new Font("Segoe UI Semibold",10);
   activity.AutoEllipsis=true;activity.SetBounds(16,0,Math.Max(1,filesHeader.Width-168),46);
   activity.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;filesHeader.Controls.Add(activity);
+  uploadAll=ActionButton("Upload all",()=>CommitAll());
+  browse=ActionButton("Upload selection…",()=>OpenBrowser());
+  PlaceRight(filesHeader,uploadAll,441,6,115);
+  PlaceRight(filesHeader,browse,318,6,162);
+  activity.Width-=300;
+  UpdateActions();
   follow=ActionButton("Following latest",()=>{autoFollow=!autoFollow;UpdateFollow();});
   PlaceRight(filesHeader,follow,148,8,132);follow.Height=30;
   grid.View=View.Details;grid.FullRowSelect=true;grid.Dock=DockStyle.Fill;grid.BorderStyle=BorderStyle.None;
@@ -163,14 +171,15 @@ partial class Dashboard {
   if(grid.Columns[4].Width!=target)grid.Columns[4].Width=target;
  }
  void ResetPanel(){
-  current=null;finished=problem=restoring=released=false;unique=0;inventoryBytes=0;elapsed.Reset();routed.Clear();
+  EndChoice();selectedTotals=null;current=null;finished=problem=restoring=released=false;unique=0;inventoryBytes=0;elapsed.Reset();routed.Clear();
   foreach(var r in rates)r.Clear();autoFollow=true;UpdateFollow();
   grid.Items.Clear();rows.Clear();ResetCounts();grid.Visible=false;empty.Visible=true;follow.Visible=false;
   empty.Text="Files will appear here when a camera is connected.";
   one="Slot 1    —";two="Slot 2    —";activity.Text="File activity";UpdateWarning();overview.Invalidate();
  }
  void TickView(){
-  rescan.Enabled=!busy&&!formatting&&!retry;settings.Enabled=!formatting;
+  UpdateActions();
+  rescan.Enabled=!busy&&!formatting&&!retry;settings.Enabled=!formatting&&browser==null;
   var j=current;
   if(j==null)return;
   if(elapsed.IsRunning){
@@ -178,7 +187,7 @@ partial class Dashboard {
    rates[0].Sample(Interlocked.Read(ref j.InputBytes),now);
    rates[1].Sample(Interlocked.Read(ref j.OutputBytes),now);rates[2].Sample(j.CheckedBytes,now);
   }
-  string savings=j.AllQueued&&inventoryBytes>j.UniqueBytes&&j.Errors==0?" ("+Volume(inventoryBytes-j.UniqueBytes)+")":"";
+  string savings=!j.Selective&&j.AllQueued&&inventoryBytes>j.UniqueBytes&&j.Errors==0?" ("+Volume(inventoryBytes-j.UniqueBytes)+")":"";
   string stats=totals.Sum()+" files    ·    "+j.Duplicates+" duplicates"+savings+"    ·    "+(j.PlanReady?j.Reused:0)+" previous    ·    "+j.Errors+" errors";
   string caption="File activity     /     "+stats+"    ·    "+elapsed.Elapsed.ToString(@"hh\:mm\:ss");
   if(activity.Text!=caption)activity.Text=caption;
@@ -237,8 +246,9 @@ partial class Dashboard {
   float width=(w-72)/3;
   var job=current;int total=totals.Sum(),done=verified.Sum()+rechecked.Sum();
   bool plan=job!=null&&job.PlanReady;
+  if(plan&&job.Approved!=null)total=job.Approved.Count;
   long input=plan?Interlocked.Read(ref job.Done):0,expected=plan?job.Total:0;
-  bool readEnd=plan&&job.AllQueued;
+  bool readEnd=plan&&job.ReadsDone;
   long checkedBytes=job==null?0:job.CheckedBytes;
   long uniqueBytes=job==null?0:job.UniqueBytes;
   string pending=job==null?"Idle":"Waiting for files";
@@ -251,6 +261,7 @@ partial class Dashboard {
    int percent=complete?100:whole==0?0:(int)Math.Min(99,100.0*part/whole);
    string count=i==0?(restoring?"Restored from SSD":!plan?pending:expected==0?"No new media to read":Volume(input)+" / "+Volume(expected)):
     total==0?pending:part+" / "+total+(i==1?" saved or matched":" entries checked");
+   if(i>0&&plan&&job.Approved==null)count="Awaiting your choice";
    string hint="";
    if(i==0){
     if(!complete&&plan)hint=r.Estimate(expected-input);
@@ -285,12 +296,13 @@ partial class Dashboard {
    float x=24+i*step;
    if(i>0)Round(g,line,x,253,1,52,1);
    int n=verified[i]+rechecked[i];
-   string state=rechecked[i]>0?verified[i]+" verified  ·  "+rechecked[i]+" rechecked":
+   string state=selectedTotals!=null?verified[i]+" verified  ·  "+rechecked[i]+" rechecked":rechecked[i]>0?verified[i]+" verified  ·  "+rechecked[i]+" rechecked":
     stored[i]+(active.LocalStaging?" staged":" copied")+"  ·  "+verified[i]+" verified";
    TextAt(g,i==3?"Other":kinds[i],x+17,246,79,25,muted,13,true);
-   TextAt(g,n+" / "+totals[i],x+82,244,step-99,28,ink,17,true,true);
+   int target=selectedTotals==null?totals[i]:selectedTotals[i];
+   TextAt(g,n+" / "+target,x+82,244,step-99,28,ink,17,true,true);
    Round(g,line,x+18,278,step-36,4,2);
-   if(totals[i]>0)Round(g,teal,x+18,278,(step-36)*n/totals[i],4,2);
+   if(target>0)Round(g,teal,x+18,278,(step-36)*n/target,4,2);
    TextAt(g,state,x+17,286,step-34,24,muted,12);
   }
  }

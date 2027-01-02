@@ -45,8 +45,8 @@ The screenshots use example folders on drive D. To change your choices later, op
 
 | Local staging | How it works | When to disconnect |
 | --- | --- | --- |
-| **On** (default) | Saves a temporary copy on the PC while uploads run in parallel. Allow space for the shoot plus 512 MiB. | Wait for the app to confirm the local copies are verified. You can then switch off and unplug the camera while uploads finish. |
-| **Off** | Writes directly to the selected folders. No local media cache is needed. | Keep the camera connected and the destination online until verification finishes. |
+| **On** (default) | Stages new media on the PC immediately. Uploads can run alongside staging after you approve them. Allow space for the shoot plus 512 MiB. | Wait for the app to confirm the local copies are verified. You can then switch off and unplug the camera while uploads finish. |
+| **Off** | Waits for your choice, then reads only approved files. New photos have filename and camera date only. Previews and deferred selection require staging. | Keep the camera connected and the destination online until verification finishes. |
 
 ### Incremental imports
 
@@ -66,7 +66,20 @@ The dashboard shows where verification ran. **Windows fallback** means Windows i
 
 ### 2. Connect and import
 
-On the X-T6, choose **Network/USB Settings → Connection Mode → USB Card Reader**. Switch the camera off, connect it with a USB data cable and switch it on. The dashboard opens and starts importing automatically.
+On the X-T6, choose **Network/USB Settings → Connection Mode → USB Card Reader**. Switch the camera off, connect it with a USB data cable and switch it on. The dashboard scans the cards and starts local staging when enabled. **Nothing is sent to the destination until you choose an upload.** Incremental mode may read destination metadata and previously imported previews.
+
+- **Upload all** approves the entire inventory. You can press it while staging continues.
+- **Upload selection** opens the photo browser. The button changes to **Review selection** when staging is complete. Click individual tiles to toggle them, Shift-click the end of a range, or drag a rectangle. Ctrl-click also toggles a tile. Space opens a larger JPEG preview.
+- To keep everything from one shot onwards, right-click that photo and choose **Select from here onwards**. This includes newer shots even in newest-first order. You can also select older shots or one day. Undated photos have a separate range.
+- Filter by date, media type or **New only**. Ctrl+A, Clear, Invert and range actions apply to the visible results. Selections persist across filters. The upload button counts all selected shots and asks before including hidden ones.
+- The default **JPEG + RAW** includes both halves of a pair and any selected videos or other files. **JPEG only** and **RAW only** restrict the upload to that format. The media filter controls visibility separately.
+- Tiles use capture time when available and camera timestamps otherwise. Matching card copies combine as their checksums become available. Different contents or different selection states stay separate. The browser reads previously catalogued previews from the saved files. Keep the destination available for those previews and final verification.
+
+### Finish selecting later
+
+Wait for **Safe to disconnect** before unplugging. In the browser choose **Finish selecting later** to save your picks and minimise to the tray. Double-click the tray icon and choose **Review selection** to continue. You can also exit and relaunch with the camera disconnected. The app checks the SSD, restores the selection and waits for a fresh upload decision. Finish or discard this session before starting another.
+
+A verified selective upload removes the temporary session, including skipped SSD copies. Skipped originals remain on the cards. **Discard SSD session** removes local session copies after confirmation without uploading. Keep your original cards intact. **Selection verified** never enables formatting, even if you manually selected every tile. For formatting eligibility, use **Upload all** after a fresh full scan and observe all backup checks below.
 
 Use **Minimise to tray** to keep the import running. Double-click the tray icon to reopen the dashboard. Closing the window exits the app.
 
@@ -136,9 +149,9 @@ Your profile can contain network paths and a device identifier hash. Import repo
 
 Keep the cards unchanged. If the camera stops responding, switch it off, reconnect it and switch it back on. The app retries automatically. An incomplete file may need to transfer again.
 
-If the app already confirmed the SSD copies, restore access to the destination and reopen the app. It can finish from the local queue without the camera. Leave the staging folder and any temporary files alone until verification completes.
+If the app already confirmed the SSD copies, restore access to the destination and reopen the app. Open the selection or choose Upload all again. The app can finish from the local queue without the camera. Leave the staging folder and any temporary files alone until verification completes.
 
-The app keeps the current session in `%LOCALAPPDATA%\XT6Import`. The files `inventory.tsv` and `after.tsv` record the two camera scans. The files `staging.tsv` and `ready.tsv` support recovery. A resumed import keeps its original profile settings.
+The app keeps the current session in `%LOCALAPPDATA%\XT6Import`. The files `inventory.tsv` and `after.tsv` record the two camera scans. The files `staging.tsv`, `ready.tsv` and `selection.tsv` support recovery. A resumed import keeps its original profile settings.
 
 </details>
 

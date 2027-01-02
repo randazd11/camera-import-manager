@@ -16,10 +16,10 @@ class Validate {
  static void Main(){
  var tmp=Path.Combine(Path.GetTempPath(),"xt6-check-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(tmp);
  var sources=new Dictionary<string,byte[]>{{"1/A.JPG",Image(1)},{"1/A.RAF",Raw(1)},{"1/B.JPG",Image(2)},{"1/B.RAF",Raw(2)},{"2/A.JPG",Image(1)},{"2/A.RAF",Raw(1)},{"2/C.JPG",new byte[]{1,2}},{"2/X.BIN",new byte[]{3}},{"2/D.MOV",new byte[]{0,0,0,28,109,111,111,118,0,0,0,20,109,118,104,100,0,0,0,0,226,34,3,1,0,0,0,0}}};
- var job=new Func<Import>(()=>new Import{Root=Path.Combine(tmp,"share"),State=Path.Combine(tmp,"cache"),
+ var job=new Func<Import>(()=>new Import{Choose=j=>j.Decide(null),Root=Path.Combine(tmp,"share"),State=Path.Combine(tmp,"cache"),
  Status=(p,m,i)=>{},Row=(e,s,p)=>{},Read=(e,w)=>w(sources[e.Path],sources[e.Path].Length),
  Inventory=()=>sources.Select(p=>new Entry{Id=p.Key,Name=Path.GetFileName(p.Key),Path=p.Key,Slot=p.Key.Substring(0,1),Size=p.Value.Length}).ToList()});
- var a=job();a.Device="camera";a.Read=(e,w)=>{if(e.Path=="1/B.JPG")throw new IOException("Offline");w(sources[e.Path],sources[e.Path].Length);};
+ var a=job();a.Device="camera";a.Read=(e,w)=>{if(e.Path=="2/A.JPG")throw new IOException("Offline");w(sources[e.Path],sources[e.Path].Length);};
  try{a.Run();throw new Exception("Expected disconnect");}catch(IOException e){if(e.Message!="Offline")throw;}
  var b=job();b.Device="camera";var read=b.Read;int reads=0;b.Read=(e,w)=>{reads++;read(e,w);};b.Run();
  Assert(reads==7&&File.ReadAllLines(Path.Combine(b.State,"reconciliation.tsv")).Length==10,"resume skips two completed files and reconciles all nine");
@@ -46,6 +46,8 @@ class Validate {
  sources.Add("1/EMPTY.JPG",new byte[0]);var f=job();f.Run();Assert(f.Errors>0,"zero-byte rejection");
  var g=job();var scan=g.Inventory;int pass=0;g.Inventory=()=>{var entries=scan();if(++pass>1)entries.RemoveAt(0);return entries;};g.Run();Assert(!g.Stable,"changed inventory");
  Assert(f.FormatPlan==null&&g.FormatPlan==null&&d.FormatPlan==null,"failed validation never enables formatting");
+ sources.Remove("1/EMPTY.JPG");
+ TestSelection(tmp,job);
  TestFormatting(tmp);
  TestFreshDuplicates(tmp);
  TestNas(tmp);
@@ -53,6 +55,50 @@ class Validate {
  TestIncremental(tmp,true);
  TestIncremental(tmp,false);
  Directory.Delete(tmp,true);
+ }
+ static void TestSelection(string tmp,Func<Import> make){
+  string state=Path.Combine(tmp,"chooser"),root=Path.Combine(tmp,"chosen");
+  Func<Import> setup=()=>{
+   var j=make();j.Device="test";j.State=state;j.Root=root;
+   j.Choose=x=>{};return j;
+  };
+  var stage=setup();
+  stage.CameraReady=()=>{
+   Assert(stage.CanDefer&&stage.FreshReads==9&&File.Exists(stage.ReadyFile)&&!Directory.Exists(root),"all files staged without touching destination");
+   var roll=Shot.Build(stage.Files,stage.Draft);
+   Assert(roll.Count==5&&roll.Single(x=>x.Cover.Name=="A.JPG").Parts.Count==4,"paired JPEG/RAW and matching slots form one shot");
+   var chosen=roll.Single(x=>x.Cover.Name=="A.JPG");
+   Assert(chosen.Date.Year==2026&&chosen.Parts.Count(e=>Shot.Included(e,1))==2&&chosen.Parts.Count(e=>Shot.Included(e,2))==2,"EXIF date and JPEG/RAW selection");
+   stage.Draft.UnionWith(chosen.Parts);stage.Mode=1;stage.SaveDraft();
+   throw new OperationCanceledException();
+  };
+  try{stage.Run();}catch(OperationCanceledException){}
+  var offline=setup();offline.Device="";offline.Read=null;offline.Inventory=null;
+  offline.CameraReady=()=>{
+   Assert(offline.Approved==null&&!Directory.Exists(root)&&offline.Mode==1&&offline.Draft.Count==4,"draft restored without implicit approval or camera");
+   offline.Decide(offline.Draft.Where(e=>Stamp.Kind(e.Name)=="JPEG"));
+  };
+  offline.Run();
+  Assert(offline.Complete&&offline.FreshReads==0&&offline.Verified==2&&offline.Outcomes.Values.Distinct().Count()==1&&
+   Directory.GetFiles(root,"*",SearchOption.AllDirectories).Length==1&&offline.FormatPlan==null,"offline subset uploads only selected JPEG and verifies both copies");
+  Assert(!File.Exists(offline.ReadyFile)&&!Directory.GetFiles(Path.Combine(state,"Staging")).Any()&&
+   File.ReadAllLines(Path.Combine(state,"reconciliation.tsv")).Count(l=>l.EndsWith("\tSkipped"))==7,"skips reported and temporary media removed");
+  var early=setup();var order=new List<string>();var read=early.Read;
+  early.Read=(e,w)=>{order.Add(e.Name);read(e,w);if(order.Count==1)early.Decide(early.Files.Where(f=>f.Name=="B.RAF"));};
+  early.Run();
+  Assert(early.Complete&&early.FreshReads==9&&order[1]=="B.RAF"&&early.Verified==1&&early.FormatPlan==null,"selection during staging prioritises selected reads and locks formatting");
+  var discard=setup();discard.CameraReady=()=>discard.Decide(new Entry[0],true);discard.Run();
+  Assert(discard.Discarded&&!discard.Complete&&!File.Exists(discard.ReadyFile)&&discard.OutputBytes==0,"discard leaves originals and destinations alone");
+  var direct=setup();direct.Config=Profile.Default(root);direct.Config.LocalStaging=false;
+  direct.Choose=j=>j.Decide(j.Files.Where(e=>e.Name=="D.MOV"));direct.Run();
+  Assert(direct.Complete&&direct.FreshReads==1&&direct.Verified==1&&direct.FormatPlan==null,"direct mode reads only selected files");
+  var conflict=setup();conflict.CameraReady=()=>{
+   var a=conflict.Files.First(e=>e.Name=="A.JPG");var original=a.Hash;a.Hash="different";
+   Assert(Shot.Build(conflict.Files,conflict.Draft).Count==6,"same name with differing contents stays separate");
+   a.Hash=original;conflict.Decide(conflict.Files);
+  };
+  conflict.Run();
+  Assert(conflict.Complete&&conflict.FormatPlan==null,"selecting every entry via browser still locks formatting");
  }
  static void TestCameraDates(){
   var v=(PortableDeviceApiLib.IPortableDeviceValues)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("0c15d503-d017-47ce-9016-7b3f978721cc")));
@@ -81,7 +127,7 @@ class Validate {
   var config=Profile.Default(root);config.Incremental=true;config.LocalStaging=staged;
   Func<Import> setup=()=>{
    reads=0;
-   return new Import{State=state,Device="test camera",Config=config,Inventory=()=>photos.ToList(),
+   return new Import{Choose=j=>j.Decide(null),State=state,Device="test camera",Config=config,Inventory=()=>photos.ToList(),
     Read=(e,w)=>{reads++;w(Image(int.Parse(e.Id)/2),data.Length);},Status=(p,m,i)=>{},Row=(e,s,p)=>{}};
   };
   var a=setup();a.Run();
@@ -108,6 +154,8 @@ class Validate {
   Assert(!broken.Complete&&broken.Errors==2&&broken.FormatPlan==null,"same-size same-timestamp destination corruption blocks both prior entries");
   File.WriteAllBytes(dest,Image(0));File.SetLastWriteTimeUtc(dest,timestamp);
   if(staged){
+   var recheck=setup();recheck.Inventory=()=>{throw new Exception("Expected offline catalogue");};recheck.Run();
+   Assert(recheck.Complete&&reads==0,"all-previous checkpoint can finish without USB after repair");
    add(588);
    var interrupted=setup();
    interrupted.RemoteDigest=f=>{throw new IOException("Test outage");};
@@ -127,7 +175,7 @@ class Validate {
    var name=n+".JPG";
    entries.Add(new Entry{Slot=slot,Name=name,Path=slot+"/"+name,Id=slot+name,Revision="capture",Size=Image(n).Length});
   }
-  Func<Import> setup=()=>new Import{Device="demo",State=root+"-state",Config=profile,
+  Func<Import> setup=()=>new Import{Choose=j=>j.Decide(null),Device="demo",State=root+"-state",Config=profile,
    Inventory=()=>entries.ToList(),Read=(e,w)=>w(Image(int.Parse(Path.GetFileNameWithoutExtension(e.Name))),(int)e.Size),
    Status=(p,m,i)=>{},Row=(e,s,p)=>{}};
   var fresh=setup();fresh.Run();
@@ -154,7 +202,7 @@ class Validate {
    string root=Path.Combine(tmp,"nas"+staged);
    Func<Func<FileInfo,string>,Import> run=remote=>{
    var config=Profile.Default(root);config.LocalStaging=staged;config.Incremental=true;
-    var job=new Import{Device="demo",Config=config,State=root+"-state",RemoteDigest=remote,
+    var job=new Import{Choose=j=>j.Decide(null),Device="demo",Config=config,State=root+"-state",RemoteDigest=remote,
       Inventory=()=>files,Read=(e,w)=>w(data,data.Length),Status=(p,m,i)=>{},Row=(e,s,p)=>{}};
     job.Run();return job;
    };
@@ -177,7 +225,7 @@ class Validate {
    files.Add(new Entry{Slot=slot,Name="A.JPG",Path=slot+"/A.JPG",Id=slot,Size=jpg.Length});
   Func<List<Entry>> scan=()=>files.ToList();
   Func<Import> run=()=>{
-   var job=new Import{Device="demo",Root=Path.Combine(tmp,"cards"),State=Path.Combine(tmp,"state"),
+   var job=new Import{Choose=j=>j.Decide(null),Device="demo",Root=Path.Combine(tmp,"cards"),State=Path.Combine(tmp,"state"),
     Inventory=scan,Read=(e,w)=>w(e.Id=="unknown"?Image(5):jpg,jpg.Length),Status=(p,m,i)=>{},Row=(e,s,p)=>{}};
    job.Run();return job;
   };
