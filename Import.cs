@@ -6,7 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Diagnostics;
 
-class Import {
+partial class Import {
  public static readonly string Share=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),"Camera Imports","X-T6");
  public string Root=Share;
  public Profile Config;
@@ -22,7 +22,7 @@ class Import {
  public long Total,Done;
  // Physical I/O counters exclude cached reads and existing destination matches.
  internal long InputBytes,OutputBytes;
- internal volatile bool PlanReady,AllQueued;
+ internal volatile bool PlanReady,AllQueued,ReadsDone;
  internal long CheckedBytes {get{lock(metrics)return checkedBytes;}}
  internal long UniqueBytes {get{lock(metrics)return uniqueBytes;}}
  public readonly Stopwatch Clock=new Stopwatch();
@@ -72,6 +72,13 @@ class Import {
   if(Device=="")return;
   var lines=records.Where(r=>!string.IsNullOrEmpty(r.Key.Revision)&&!IsReview(r.Value.Path))
    .Select(r=>string.Join("\t",CatalogKey(r.Key),r.Value.Hash,Encode(r.Value.Path),r.Value.VerifiedTime.Ticks.ToString())).ToArray();
+  if(Selective&&File.Exists(CatalogFile)){
+   var old=File.ReadAllLines(CatalogFile);
+   if(old.Length>1&&old[0]==Token(string.Join("\n",old.Skip(1)))){
+    var keys=new HashSet<string>(lines.Select(l=>l.Split('\t')[0]));
+    lines=lines.Concat(old.Skip(1).Where(l=>!keys.Contains(l.Split('\t')[0]))).ToArray();
+   }
+  }
   WriteAtomic(CatalogFile,new[]{Token(string.Join("\n",lines))}.Concat(lines));
  }
  string Token(string value){using(var h=SHA256.Create())return Hex(h.ComputeHash(Encoding.UTF8.GetBytes(value)));}
@@ -161,7 +168,9 @@ class Import {
   if(lines.Length<2||lines[0]!=Token(string.Join("\n",lines.Skip(1))))throw new IOException("Damaged SSD inventory. Keep the cards and staging folder.");
   bool hasProfile=lines[1].StartsWith("PROFILE\t",StringComparison.Ordinal);
   Config=hasProfile?Profile.Unpack(lines[1].Substring(8)):Profile.Default(Root);
-  foreach(var line in lines.Skip(hasProfile?2:1)){
+  int start=hasProfile?2:1;
+  if(lines.Length>start&&lines[start].StartsWith("DEVICE\t"))Device=Decode(lines[start++].Substring(7));
+  foreach(var line in lines.Skip(start)){
    var p=line.Split('\t');
    if((p.Length!=6&&p.Length!=8)||!IsHash(p[5]))throw new IOException("Invalid SSD checkpoint.");
    var e=new Entry{Id=Decode(p[0]),Path=Decode(p[1]),Slot=Decode(p[2]),Name=Decode(p[3]),Size=long.Parse(p[4])};
@@ -285,7 +294,14 @@ class Import {
    if(File.Exists(partial))File.Delete(partial);
   }
  }
+ void CleanSession(List<Entry> list,string journal,string frozen){
+  File.Delete(ReadyFile);File.Delete(journal);File.Delete(frozen);File.Delete(DraftFile);
+  if(Config.LocalStaging)foreach(var file in list.Where(e=>!e.Previous&&e.Media!=null).Select(e=>e.Media).Distinct())File.Delete(file);
+ }
  public void Run(){
+  try{RunSession();}finally{Closed=true;}
+ }
+ void RunSession(){
   FormatPlan=null;FreshReads=0;
   Directory.CreateDirectory(State);
   var local=new Dictionary<string,string>();
@@ -315,7 +331,9 @@ class Import {
   if(staged)Directory.CreateDirectory(Stage);
   dirs=Config.Folders;UsingProfile(Config);
   if(!resume)LoadCatalog(list);
-  Total=list.Where(e=>!previous.ContainsKey(e.Path)).Sum(e=>Math.Max(0L,e.Size));
+  PrepareSelection(list,session);
+  if(!staged){WaitForChoice();list.ForEach(e=>{if(!Approved.Contains(e))Row(e,"Skipped","");});}
+  Total=list.Where(e=>!previous.ContainsKey(e.Path)&&(staged||Approved.Contains(e))).Sum(e=>Math.Max(0L,e.Size));
   PlanReady=true;
   if(Reused>0)Status("Incremental import",(list.Count-Reused)+" camera reads   ·   "+Reused+" previous entries to recheck",0);
   if(!resume&&!RestartReads&&Device!=""&&File.Exists(journal)){
@@ -336,8 +354,9 @@ class Import {
   Exception uploadError=null,verifyError=null;
   var uploader=new System.Threading.Thread(()=>{
    try{
-    Index();
+    bool indexed=false;
     foreach(var c in upload.GetConsumingEnumerable()){
+     if(!indexed){Index();indexed=true;}
      Check();if(c.Local==null)Count(0,1,0,0,0);else Upload(c);verify.Add(c);
     }
    }catch(Exception ex){uploadError=ex;}finally{verify.CompleteAdding();}
@@ -350,7 +369,10 @@ class Import {
   else{Status("Checking destinations","Direct transfer requires available destination folders",-1);Index();}
   verifier.Start();
   try{
-   foreach(var item in list.Where(x=>!previous.ContainsKey(x.Path)).OrderBy(x=>Pair(x)==failed?1:0).ThenBy(x=>x.Path,StringComparer.OrdinalIgnoreCase)){
+   var waiting=new Queue<Entry>();
+   var media=new Dictionary<string,Entry>();
+   foreach(var item in ReadPlan(list,failed)){
+    if(!staged&&!Approved.Contains(item))continue;
     Check();
     if(item.Size<=0){Errors++;Row(item,"Blocked","Empty or unknown size");continue;}
     if(!staged){
@@ -370,22 +392,50 @@ class Import {
      File.AppendAllText(journal,session+"\t"+key+"\t"+hash+"\n");
     }
     Row(item,"On SSD","");
-    Copy copy;
-    if(!jobs.TryGetValue(hash,out copy)){
-     copy=new Copy{Item=item,Hash=hash,Local=CacheFile(hash)};
-     jobs.Add(hash,copy);Count(1,0,0,0,item.Size);upload.Add(copy);
-    }else{
-     Duplicates++;
-     lock(copy){
-      copy.Matches.Add(item);
-      if(copy.Verified)Row(item,"Verified duplicate",copy.Path);
-     }
-    }
-    records.Add(new KeyValuePair<Entry,Copy>(item,copy));
+    item.Hash=hash;
+    item.Media=CacheFile(hash);
+    Entry same;
+    if(media.TryGetValue(hash,out same))item.Capture=same.Capture;
+    else{media.Add(hash,item);item.Capture=Stamp.Get(item.Media,Stamp.Kind(item.Name));}
+    Version++;
+    waiting.Enqueue(item);
+    QueueSelected(waiting,jobs,records,upload);
    }
+   ReadsDone=true;
+   if(!resume){
+    Status("Reconciling","Rescanning USB storage before releasing the camera",-1);
+    var after=Inventory();
+    Stable=after.Count==list.Count&&expected.SetEquals(after.Select(e=>e.Identity));
+    WriteAtomic(Path.Combine(State,"after.tsv"),after.Select(e=>e.Path+"\t"+e.Size));
+    if(!Stable||(Config.TwoSlots&&(!list.Any(e=>e.Slot=="Slot 1"||e.Slot=="1")||!list.Any(e=>e.Slot=="Slot 2"||e.Slot=="2"))))Errors++;
+    if(staged&&Errors==0){
+     Status("Checking SSD","Validating local copies before disconnect",0);
+     long checkedLocal=0;
+     long stagedBytes=media.Values.Sum(e=>e.Size);
+     foreach(var copy in media.Values){
+      if(Digest(copy.Media,n=>{Check();checkedLocal+=n;Status("Checking SSD",copy.Name,(int)(100*checkedLocal/stagedBytes));})!=copy.Hash)
+       throw new IOException("SSD readback failed for "+copy.Name);
+     }
+     var lines=new[]{"PROFILE\t"+Config.Pack(),"DEVICE\t"+Encode(Device)}.Concat(list.Select(e=>Record(e,e.Hash))).ToArray();
+     WriteAtomic(ReadyFile,new[]{Token(string.Join("\n",lines))}.Concat(lines));
+    }
+   }else Stable=true;
+   if(!staged){
+    Status("Verifying destinations","Keep the camera connected until verification finishes.",PercentChecked);
+   }else if(Errors==0){
+    Status("Camera finished","SSD verified. Closing the camera connection.",100);
+    CanDefer=true;
+    CameraReady();
+   }else Status("Inventory incomplete","Keep both cards. Reviewing accessible files.",-1);
+   if(Errors!=0&&Approved==null)return;
+   WaitForChoice();
+   if(Discarded){CleanSession(list,journal,frozen);return;}
+   Status("Storage verification","Checking selected destinations",PercentChecked);
+   QueueSelected(waiting,jobs,records,upload);
    // New files get the USB connection first. Prior entries never count as camera reads.
    foreach(var saved in previous.Values){
     Check();
+    if(!Approved.Contains(saved.Item)){if(staged)Row(saved.Item,"Skipped","");continue;}
     Copy copy;
     if(jobs.TryGetValue(saved.Hash,out copy)){
      Duplicates++;
@@ -402,30 +452,6 @@ class Import {
    }
    AllQueued=true;
    upload.CompleteAdding();
-   if(!resume){
-    Status("Reconciling","Rescanning USB storage before releasing the camera",-1);
-    var after=Inventory();
-    Stable=after.Count==list.Count&&expected.SetEquals(after.Select(e=>e.Identity));
-    WriteAtomic(Path.Combine(State,"after.tsv"),after.Select(e=>e.Path+"\t"+e.Size));
-    if(!Stable||(Config.TwoSlots&&(!list.Any(e=>e.Slot=="Slot 1"||e.Slot=="1")||!list.Any(e=>e.Slot=="Slot 2"||e.Slot=="2"))))Errors++;
-    if(staged&&Errors==0){
-     Status("Checking SSD","Validating local copies before disconnect",0);
-     long checkedLocal=0;
-     long stagedBytes=jobs.Values.Where(c=>c.Local!=null).Sum(c=>c.Item.Size);
-     foreach(var copy in jobs.Values.Where(c=>c.Local!=null)){
-      if(Digest(copy.Local,n=>{Check();checkedLocal+=n;Status("Checking SSD",copy.Item.Name,(int)(100*checkedLocal/stagedBytes));})!=copy.Hash)
-       throw new IOException("SSD readback failed for "+copy.Item.Name);
-     }
-     var lines=new[]{"PROFILE\t"+Config.Pack()}.Concat(records.Select(r=>Record(r.Key,r.Value.Hash))).ToArray();
-     if(stagedBytes>0)WriteAtomic(ReadyFile,new[]{Token(string.Join("\n",lines))}.Concat(lines));
-    }
-   }else Stable=true;
-   if(!staged){
-    Status("Verifying destinations","Keep the camera connected until verification finishes.",PercentChecked);
-   }else if(Errors==0){
-    Status("Camera finished","SSD verified. Closing the camera connection.",100);
-    CameraReady();
-   }else Status("Inventory incomplete","Keep both cards. Reviewing accessible files.",-1);
   }finally{
    if(!Stable)Status("Waiting for camera","Finishing transfers already queued",-1);
    upload.CompleteAdding();
@@ -449,17 +475,17 @@ class Import {
    if(IsReview(copy.Path))Reviews++;
    Verified++;Outcomes[item.Path]=copy.Path;
   }
+  foreach(var e in list.Where(e=>!Approved.Contains(e)))linesOut.Add(e.Path+"\t"+e.Size+"\t\t\tSkipped");
   WriteAtomic(report,linesOut);Save();
-  Complete=Stable&&Errors==0&&Verified==list.Count&&checkedBytes==uniqueBytes&&checkedCount==unique;
+  Complete=Stable&&Errors==0&&Verified==Approved.Count&&checkedBytes==uniqueBytes&&checkedCount==unique;
   if(Complete){
-   if(!resume)SaveCatalog(records);
-   if(!resume && FreshReads==list.Count && Reused==0 && Reviews==0 && Device!="" && Config.Key=="XT6")
+   if(Device!="")SaveCatalog(records);
+   if(!Selective && !resume && FreshReads==list.Count && Reused==0 && Reviews==0 && Device!="" && Config.Key=="XT6")
     FormatPlan=CardFormat.Create(Device,list,jobs.Values.Select(c=>new CardFormat.Saved(c.Path,c.Item.Size,c.VerifiedTime)));
-   File.Delete(ReadyFile);File.Delete(journal);File.Delete(frozen);
-   if(staged)foreach(var c in jobs.Values)if(c.Local!=null)File.Delete(c.Local);
+   CleanSession(list,journal,frozen);
   }
-  Status(Complete?(Reused>0?"Incremental complete":"USB files verified"):"Verification incomplete",
-   Verified+" / "+list.Count+" USB entries   ·   "+unique+" unique   ·   "+Duplicates+" duplicates   ·   "+Reviews+" review   ·   "+Errors+" errors",Complete?100:-1);
+  Status(Complete?(Selective?"Selection verified":Reused>0?"Incremental complete":"USB files verified"):"Verification incomplete",
+   Verified+" / "+Approved.Count+" USB entries   ·   "+unique+" unique   ·   "+Duplicates+" duplicates   ·   "+Reviews+" review   ·   "+Errors+" errors   ·   Windows SHA-256",Complete?100:-1);
  }
 
 }
