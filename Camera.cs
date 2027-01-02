@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Linq;
 using System.IO;
 using PortableDeviceApiLib;
 using Key=PortableDeviceApiLib._tagpropertykey;
@@ -28,6 +29,20 @@ class Entry {
  public string Id,Name,Path,Slot;
  public string Revision="";
  public long Size;
+ public volatile string Media,Hash,Capture;
+ public bool Previous;
+ public DateTime Date {
+  get {
+   DateTime date;
+   if(DateTime.TryParseExact(Capture,"yyyy-MM-dd-HH'h'mm'm'ss",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out date))return date;
+   foreach(var field in (Revision??"").Split('|').Take(2)){
+    long n;
+    if(field.StartsWith("7:")&&long.TryParse(field.Substring(2),out n))return DateTime.FromOADate(BitConverter.Int64BitsToDouble(n));
+    if(field.StartsWith("64:")&&long.TryParse(field.Substring(3),out n))return DateTime.FromFileTime(n);
+   }
+   return DateTime.MinValue;
+  }
+ }
  public string Identity {get{return Path+"|"+Size+"|"+Id+(string.IsNullOrEmpty(Revision)?"":"|"+Revision);}}
 }
 partial class Camera:IDisposable {

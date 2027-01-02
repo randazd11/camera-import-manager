@@ -78,6 +78,7 @@ partial class Dashboard:Form {
  menu.Items.Add("Show dashboard",null,(o,e)=>Reveal());menu.Items.Add("Exit importer",null,(o,e)=>Close());tray.ContextMenuStrip=menu;
  FormClosing+=(o,e)=>{
   if(formatting&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;return;}
+  if(browser!=null&&!browser.FlushDraft()&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;return;}
   exit=true;tray.Visible=false;tray.Dispose();smallIcon.Dispose();
  };
  Shown+=(o,e)=>{
@@ -95,7 +96,7 @@ partial class Dashboard:Form {
  Interlocked.Exchange(ref usbProgress,p=="Scanning cards"||p=="Reconciling"||p=="Opening camera file"||p=="Reading camera"?DateTime.UtcNow.Ticks:0);
  if((p=="Reading camera"||p=="Checking SSD")&&DateTime.UtcNow.Ticks-tick<2000000)return;
  tick=DateTime.UtcNow.Ticks;
- if(p=="Camera finished"||p=="Storage verification"||p=="Opening camera file"||p=="Camera read stalled"||tick-lastWrite>20000000||p=="USB files verified"||p=="Incremental complete"||p=="Verification incomplete"||p=="Import interrupted"){
+ if(p=="Camera finished"||p=="Storage verification"||p=="Opening camera file"||p=="Camera read stalled"||tick-lastWrite>20000000||p=="Selection verified"||p=="USB files verified"||p=="Incremental complete"||p=="Verification incomplete"||p=="Import interrupted"){
  lastWrite=tick;try{Directory.CreateDirectory(statePath);File.WriteAllText(Path.Combine(statePath,"current.txt"),p+" "+value+"% "+msg);}catch(IOException){} }
  bool transfer=p=="Opening camera file"||p=="Reading camera"||p=="Saving destination";
  UI(()=>{
@@ -103,6 +104,7 @@ partial class Dashboard:Form {
   phase=transfer?"Importing from camera":p=="Reconciling"?"Checking camera inventory":p=="Storage verification"?"Verifying saved files":p=="Checking SSD"?"Checking SSD   "+value+"%":p;
   detail=transfer?msg.Replace("    ","   ·   "):msg;
   if(p=="Storage verification"&&released&&!restoring)phase="Safe to disconnect";
+  if(p=="Ready to choose"&&released&&!restoring)phase="Safe to disconnect";
   if(tray!=null&&!exit){
    var caption=Text+" • "+phase;
    if(caption.Length<=63&&tray.Text!=caption)tray.Text=caption;
@@ -195,6 +197,11 @@ partial class Dashboard:Form {
     };
     job.Read=camera.Read;
    }
+   job.Choose=j=>UI(()=>{
+    if(current!=j||j.Closed)return;
+    waiting=j;UpdateActions();
+    warning.Text=j.Config.LocalStaging?"Staging locally. Choose Upload all or Upload selection. Keep the camera connected.":"Direct mode. Choose files by name before transfer. Enable staging for previews.";
+   });
    job.ShowFiles=ShowFiles;
    job.Status=Progress;job.Row=UpdateRow;
    job.Check=()=>{if(exit)throw new OperationCanceledException();};
@@ -204,18 +211,23 @@ partial class Dashboard:Form {
    job.CameraReady=()=>{
     if(camera!=null){camera.Dispose();camera=null;}
     UI(()=>{
-     released=true;UpdateWarning();overview.Invalidate();
+     released=true;UpdateActions();UpdateWarning();overview.Invalidate();
      warning.Text=restored?"Resuming from the SSD. Keep the original cards intact.":"Camera finished. Switch it off and disconnect. Keep the cards intact.";
      if(!restored)tray.ShowBalloonTip(5000,Text,"Camera reads complete. You can switch off and unplug the camera. Keep the cards.",ToolTipIcon.Info);
     });
-    Progress("Storage verification","Checking unique files against their source checksums",job.PercentChecked);
+
    };
    job.Run();
    UI(()=>{
+    EndChoice();
+    if(job.Discarded){
+     ResetPanel();phase="Session discarded";detail="No upload requested.";warning.Text="Original camera files were left intact.";return;
+    }
     elapsed.Stop();finished=job.Complete;problem=!finished;TickView();overview.Invalidate();UpdateWarning();
-    if(finished){phase=job.Reused>0?"Incremental import complete":"Import complete";detail=job.Verified+" entries checked   ·   "+unique+" unique files   ·   "+job.Duplicates+" duplicates   ·   Windows SHA-256";}
+    if(finished){phase=job.Selective?"Selection verified":job.Reused>0?"Incremental import complete":"Import complete";detail=job.Verified+" entries checked   ·   "+unique+" unique files   ·   "+job.Duplicates+" duplicates   ·   Windows SHA-256";}
     eligible=job.FormatPlan;format.Enabled=eligible!=null;
     if(!job.Complete)warning.Text="Verification incomplete. Keep the original media intact.";
+    else if(job.Selective)warning.Text="Selection verified. "+(job.Files.Count-job.Verified)+" entries skipped. Formatting locked. Keep the cards intact.";
     else if(eligible!=null)warning.Text="Both slots verified. No rescan needed. Check your backup and hidden files before formatting.";
     else if(job.Reviews>0)warning.Text="Formatting locked. Check the files routed to review.";
     else if(job.FreshReads<job.Verified)warning.Text=job.FreshReads+" of "+job.Verified+" entries read from the camera this time. Choose Full rescan to format.";
@@ -267,7 +279,7 @@ partial class Dashboard:Form {
  if(exit)return;
  next=DateTime.UtcNow.AddSeconds(8);done=false;
  Progress("Import interrupted",e.Message+"   ·   Automatic retry in 8 seconds",0);
- UI(()=>{LockFormat();warning.Text="Verification incomplete. Keep both cards intact.";});
+ UI(()=>{EndChoice();LockFormat();warning.Text="Verification incomplete. Keep both cards intact.";});
  }
  Thread.Sleep(2000);
  }}
